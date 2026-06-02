@@ -1,0 +1,288 @@
+# Claude Code Hooks
+
+Research grounding for `ccs` (Claude Code Sessions). All field names, matcher rules, and exit-code semantics below were verified against the current official docs (June 2026):
+
+- Reference: <https://code.claude.com/docs/en/hooks> (canonical; `docs.claude.com/en/docs/claude-code/hooks` 301-redirects here)
+- Guide: <https://code.claude.com/docs/en/hooks-guide>
+
+> Note: the docs domain moved from `docs.claude.com/en/docs/claude-code/*` to `code.claude.com/docs/en/*`. Use the new URLs.
+
+Hooks are user-defined commands that Claude Code spawns at lifecycle points. Each hook **runs in the user's shell environment** (it inherits the env of the Claude Code process, which is the tmux pane the user launched Claude in). Claude Code passes event data as **JSON on the hook's stdin**, and the hook communicates back via **exit code + stdout/stderr**. This is exactly the integration surface `ccs` needs.
+
+---
+
+## 1. Validating the proposed `ccs` hook config
+
+Proposed config:
+
+| Event | Proposed matcher | Verdict |
+|---|---|---|
+| `SessionStart` | `"startup\|resume"` | Works, but see below |
+| `UserPromptSubmit` | (none) | Correct — no matcher support |
+| `PreToolUse` | `"Bash"` | Correct |
+| `Stop` | (none) | Correct — no matcher support |
+
+### SessionStart matcher
+
+- Valid matcher values: **`startup`, `resume`, `clear`, `compact`** (these match the `source` field).
+- Matcher evaluation rule (from the reference):
+  - Matcher containing **only letters, digits, `_`, and `|`** → treated as an exact string or a `|`-separated list (literal alternation), **not** a regex.
+  - Matcher containing any other character → treated as a JavaScript regex.
+- `"startup|resume"` contains only letters and `|`, so Claude Code treats it as the **literal alternation list** `startup` OR `resume`. This is correct and fires on new sessions and resumes. It is **not** evaluated as a regex (the `|` is the documented list separator).
+- Recommendation for `ccs`: **drop the matcher entirely** (or use `""`) on `SessionStart`. `ccs` wants to (re)assert presence on `clear` and `compact` too — e.g. after `/clear` the session continues in the same pane and should stay tracked. Capturing all four `source` values and recording them is more robust than filtering to two. The `source` value is available in the stdin JSON regardless.
+
+### PreToolUse "Bash" matcher
+
+- Correct. `PreToolUse` (and `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`) match against the **`tool_name`** field.
+- `"Bash"` is letters-only → exact string match against `tool_name == "Bash"`. Good.
+- Pipe alternation works the same way: `"Edit|Write"` is a literal list. Regex only kicks in with non-word characters, e.g. `"^Notebook"` or `"mcp__github__.*"`.
+- For `ccs` this matcher is **optional** (status nicety only). If used purely to flag "running a tool", consider matching all tools (`""` / omit) so any tool, not just Bash, marks the session as busy. Matching only `Bash` undercounts tool activity.
+
+### UserPromptSubmit / Stop matchers
+
+- Confirmed: **both take no matcher** ("always fires on every occurrence"). Including a `matcher` key is harmless if empty, but the field is meaningless for these events. Use `""` or omit.
+
+---
+
+## 2. The stdin JSON payload
+
+### Common fields (every event)
+
+```json
+{
+  "session_id": "abc123",
+  "transcript_path": "/Users/you/.claude/projects/<proj>/<id>.jsonl",
+  "cwd": "/Users/you/myproject",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse"
+}
+```
+
+| Field | Meaning | `ccs` use |
+|---|---|---|
+| `session_id` | Stable per-session ID | **Primary key** for a tracked agent session |
+| `transcript_path` | Path to the conversation `.jsonl` | Optional: store for later inspection |
+| `cwd` | Working dir when the hook fired | **Session PATH** (project the agent is in) |
+| `permission_mode` | `default` / `plan` / `acceptEdits` / `auto` / `dontAsk` / `bypassPermissions` (not all events send it) | Optional status detail |
+| `hook_event_name` | The event that fired | Sanity check vs. the `ccs hook <event>` arg |
+
+### Event-specific fields (the ones `ccs` cares about)
+
+| Event | Extra fields | Notes |
+|---|---|---|
+| `SessionStart` | `source` (`startup`/`resume`/`clear`/`compact`), `model`, optional `session_title`, optional `agent_type` | `source` tells you why the session (re)started |
+| `UserPromptSubmit` | `prompt` (the submitted text) | First-prompt text is the best human label for a session |
+| `PreToolUse` | `tool_name`, `tool_input` (object; for Bash → `tool_input.command`) | — |
+| `PostToolUse` | `tool_name`, `tool_input`, `tool_result` | — |
+| `Stop` | `stop_reason` (e.g. `end_turn`, `max_tokens`), `stop_hook_active` (bool) | `stop_hook_active=true` means a Stop hook is already looping — see §4 |
+| `SessionEnd` | `reason` (`clear` / `resume` / `logout` / `prompt_input_exit` / `bypass_permissions_disabled` / `other`) | Maps to "ended" |
+| `Notification` | `message` (text), `notification_type` (`permission_prompt` / `idle_prompt` / `auth_success` / `elicitation_dialog` / `elicitation_complete` / `elicitation_response`) | `notification_type` distinguishes "waiting for permission" vs "idle/waiting for prompt" |
+| `SubagentStop` | `agent_type`, `subagent_id` | Optional |
+| `PreCompact` | (matcher `manual`/`auto`; minimal fields) | Optional |
+
+> Do **not** invent fields. There is no `tmux_pane`, `window`, or `host` in the JSON. There is no human "name" field either — `UserPromptSubmit.prompt` (first prompt) or `SessionStart.session_title` are the closest things.
+
+### How `ccs` maps payload → its data model
+
+- **Session NAME (human-facing label):** Claude Code does not provide a name field. Best source is the **first `UserPromptSubmit.prompt`** (truncated), with **`SessionStart.session_title`** as a fallback when present. Store the name on first prompt; keep it stable afterward.
+- **Session PATH:** use **`cwd`** from any event's common fields.
+- **Session identity:** use **`session_id`**.
+- **tmux location (session/window/pane): MUST come from the hook process ENV, not the JSON.** The hook runs inside the user's shell in the pane where `claude` was launched, so the standard tmux env vars are present:
+  - `$TMUX` — set when inside tmux; format is `<socket-path>,<server-pid>,<session-id-number>`. Presence alone confirms "inside tmux".
+  - `$TMUX_PANE` — the pane id, e.g. `%3`. This is the reliable anchor.
+  - For session name / window index / pane index, resolve from the pane id at hook time, e.g.:
+    ```sh
+    tmux display-message -p -t "$TMUX_PANE" \
+      '#{session_name}\t#{window_index}\t#{pane_index}\t#{window_id}\t#{pane_id}'
+    ```
+    Capturing both the **stable ids** (`#{session_id}`/`#{window_id}`/`#{pane_id}`) and the **human indices/names** lets `ccs` survive renames and re-numbering. `ccs` should record this at `SessionStart` (and refresh on later events, since panes can move).
+  - Claude Code also injects `CLAUDE_PROJECT_DIR` (project root) and `CLAUDE_PLUGIN_ROOT`/`CLAUDE_PLUGIN_DATA` (if `ccs` ships as a plugin) into the hook process env. These are useful but secondary to the tmux vars.
+
+---
+
+## 3. Recommended hook set + status mapping
+
+This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agnostic: each hook just calls `ccs hook <event>` and `ccs` derives status from the event + payload.
+
+| Hook | Fires when | `ccs` status | Data captured |
+|---|---|---|---|
+| `SessionStart` | Session begins / resumes / after `/clear` / after compaction | `active` (started) | `session_id`, `cwd` (path), `source`, `model`; resolve tmux session/window/pane from `$TMUX_PANE` env |
+| `UserPromptSubmit` | User submits a prompt, before Claude processes it | `working` (active) | `prompt` → set/refresh session NAME; bump `last_active` timestamp |
+| `Stop` | Claude finishes responding (turn done) | `idle` (turn finished, awaiting user) | `stop_reason`, `stop_hook_active`; bump `last_active` |
+| `SessionEnd` | Session terminates | `ended` | `reason` (`clear`/`logout`/`prompt_input_exit`/`other`/…); mark session ended/removable |
+| `Notification` | Claude needs attention | `waiting-for-input` | `notification_type`: `permission_prompt` → waiting-for-permission; `idle_prompt` → idle/awaiting-prompt; `message` for display |
+| `PreToolUse` *(optional)* | Before a tool call | `running-tool` | `tool_name` (+ `tool_input.command` for Bash) |
+| `PostToolUse` *(optional)* | After a tool call succeeds | back to `working` | `tool_name`, `tool_result` size/exit |
+| `SubagentStop` *(optional)* | A subagent finishes | (no top-level change) | `agent_type`, `subagent_id` — useful if `ccs` tracks subagents |
+| `PreCompact` *(optional)* | Before context compaction | (transient note) | matcher `manual`/`auto` |
+
+Status precedence guidance (since events can race / run in parallel):
+
+- `ended` (from `SessionEnd`) is terminal and overrides everything.
+- `waiting-for-input` (Notification `permission_prompt`) should win over `running-tool`/`working` while pending.
+- `Stop` → `idle` should only apply if no newer `UserPromptSubmit` arrived (compare timestamps), because `ccs` writes are async.
+- Recommend `ccs` store a monotonically increasing `seq`/timestamp per write and let the latest event win, rather than hard-coding precedence in the hook.
+
+Minimal viable set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `Notification`.** `PreToolUse`/`PostToolUse` are pure polish and add per-tool overhead, so gate them behind a config flag.
+
+---
+
+## 4. Implementation notes
+
+### Invocation pattern
+
+Have every hook call the same binary with the event name as a subcommand; `ccs` reads the JSON from stdin and resolves tmux from its own env:
+
+```sh
+ccs hook SessionStart      # JSON arrives on stdin; tmux from $TMUX_PANE
+```
+
+`ccs hook <event>` flow:
+
+1. Read all of stdin (the JSON). Parse `session_id`, `cwd`, `hook_event_name`, plus event-specific fields.
+2. Read tmux location from env (`$TMUX_PANE`, `$TMUX`) and resolve via `tmux display-message -p -t "$TMUX_PANE" …` if available.
+3. Upsert the session record + derived status into the `ccs` store.
+4. **Always `exit 0`** (see below), even on internal error, and produce **no stdout** unless you deliberately want to inject context.
+
+Go skeleton:
+
+```go
+func runHook(event string) {
+    // Never let a panic or error reach a non-zero exit.
+    defer func() { _ = recover(); os.Exit(0) }()
+
+    var p struct {
+        SessionID      string          `json:"session_id"`
+        Cwd            string          `json:"cwd"`
+        HookEventName  string          `json:"hook_event_name"`
+        Source         string          `json:"source"`          // SessionStart
+        Prompt         string          `json:"prompt"`          // UserPromptSubmit
+        ToolName       string          `json:"tool_name"`       // Pre/PostToolUse
+        ToolInput      json.RawMessage `json:"tool_input"`      // Pre/PostToolUse
+        StopReason     string          `json:"stop_reason"`     // Stop
+        StopHookActive bool            `json:"stop_hook_active"`// Stop
+        Reason         string          `json:"reason"`          // SessionEnd
+        Message        string          `json:"message"`         // Notification
+        NotificationType string        `json:"notification_type"`
+    }
+    b, _ := io.ReadAll(os.Stdin)
+    _ = json.Unmarshal(b, &p) // tolerate partial/empty stdin
+
+    loc := resolveTmuxLocation() // reads $TMUX_PANE etc.; ok if empty
+
+    _ = store.Upsert(record{
+        ID:     p.SessionID,
+        Path:   p.Cwd,
+        Status: statusFor(event, &p),
+        Tmux:   loc,
+        // set Name from p.Prompt on first UserPromptSubmit only
+    })
+    // exit 0 via deferred recover/os.Exit
+}
+```
+
+### Exit-code semantics (verified)
+
+- **Exit 0:** "no objection", action proceeds. For `UserPromptSubmit`, `UserPromptExpansion`, and `SessionStart`, **stdout is injected into Claude's context.** For other events stdout is parsed as structured JSON if it is JSON; otherwise it is shown in the transcript. → `ccs` should **print nothing** to stdout to avoid polluting the agent's context.
+- **Exit 2:** "blocking error". **stderr is fed back to Claude** as feedback, stdout/JSON ignored. Effect is per-event: `PreToolUse` blocks the tool, `UserPromptSubmit` rejects the prompt, `Stop` prevents stopping (loops Claude), etc. For `SessionStart`, `SessionEnd`, `Notification` and similar, exit 2 cannot block — it just shows stderr to the user and continues. → `ccs` must **never exit 2**.
+- **Any other non-zero (1, 3+):** non-blocking error for most events; the transcript shows a `<hook name> hook error` notice with the first stderr line, full stderr to the debug log. Harmless-ish but noisy. → still avoid.
+- **Bottom line:** `ccs` hooks must be fast, side-effect-only, silent on stdout, and **always exit 0**. Swallow internal errors (optionally log to a `ccs`-owned file or stderr only when debugging) so they never interrupt the agent.
+
+### Advanced stdout JSON (optional, not needed for tracking)
+
+On exit 0, a hook may print a JSON object on stdout for structured control. Relevant fields (do not invent others):
+
+- Universal: `continue` (bool; `false` stops Claude), `stopReason` (shown to user when `continue:false`), `suppressOutput` (bool; hide stdout from transcript), `systemMessage` (warning to user).
+- `hookSpecificOutput` (must include `hookEventName`):
+  - `SessionStart`: `additionalContext` (string added to context), `sessionTitle`, `watchPaths`, `reloadSkills`, `initialUserMessage`.
+  - `UserPromptSubmit`: `additionalContext`, `sessionTitle`.
+  - `PreToolUse`: `permissionDecision` (`allow`/`deny`/`ask`/`defer`), `permissionDecisionReason`, `updatedInput`.
+- Top-level `decision: "block"` + `reason`: used by `PostToolUse`, `Stop`, `SubagentStop`, etc.
+
+`ccs` does **not** need any of these for lifecycle tracking. If `ccs` ever wants to inject the tmux location into the agent's context, it could emit `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"tmux: <sess>:<win>.<pane>"}}` on `SessionStart`/`UserPromptSubmit` — but default to printing nothing.
+
+### Corrected / annotated example config
+
+Place in `~/.claude/settings.json` (global, all projects) or `.claude/settings.json` (per project). Use the absolute path to the `ccs` binary, or rely on `$PATH`. Matchers are letters-only literals here, so no regex surprises.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "ccs hook SessionStart" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "ccs hook UserPromptSubmit" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "ccs hook Stop" }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "ccs hook SessionEnd" }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "ccs hook Notification" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Optional per-tool tracking (gate behind a flag; matches all tools, not just `Bash`):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs hook PreToolUse" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs hook PostToolUse" } ] }
+    ]
+  }
+}
+```
+
+Notes on the config:
+
+- The proposed `SessionStart` matcher `"startup|resume"` is valid but I **broadened it to `""`** so `clear`/`compact` keep the session tracked. `ccs` reads `source` from JSON if it needs to branch.
+- The proposed `PreToolUse` matcher `"Bash"` is correct, but I made the optional tool hooks match `""` (all tools) since "running a tool" status shouldn't be Bash-only.
+- `type` must be `"command"`. Adding `"args": []` switches to **exec form** (no shell, no profile sourcing) and avoids the documented "JSON validation failed" pitfall where a non-interactive shell profile prints to stdout. Since `ccs` itself reads stdin and is invoked as a bare command, exec form is a safe hardening:
+  ```json
+  { "type": "command", "command": "ccs", "args": ["hook", "SessionStart"] }
+  ```
+- Test any hook manually before shipping:
+  ```sh
+  echo '{"session_id":"t1","cwd":"'$PWD'","hook_event_name":"SessionStart","source":"startup"}' | ccs hook SessionStart
+  echo $?   # must be 0
+  ```
+- Default command-hook timeout is 600s, but `UserPromptSubmit` lowers it to 30s. `ccs` hooks should finish in milliseconds, so this is a non-issue as long as the store write is local/fast.
+
+### Gotchas to design around
+
+- Hooks for an event run **in parallel** and duplicate commands are deduped; don't assume ordering between events.
+- `Stop` fires on **every turn end**, not only task completion, and does **not** fire on user interrupts (Esc). Treat `idle` as "turn finished", not "task done".
+- If `ccs` ever blocks on `Stop` (it should not), respect `stop_hook_active`: exit 0 when it's `true` to avoid the 8-iteration block cap.
+- `Notification` `notification_type` is the signal for the "waiting" sub-states; `idle_prompt` ≈ idle/awaiting-prompt, `permission_prompt` ≈ blocked on approval.
+- API-error turn ends fire `StopFailure`, not `Stop`. If `ccs` wants to flag errored sessions, add a `StopFailure` hook → status `error`.
