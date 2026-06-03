@@ -131,6 +131,11 @@ Tab-delimited is fine because tabs are rare in session names and paths. But if a
   ```sh
   --preview='ccs show {7}' --preview-window='right,55%,border-left'
   ```
+  ```sh
+  --preview='ccs show {7}' --preview-window='up,65%,border-bottom,wrap' --layout=reverse
+  ```
+  > With `--preview-window='up,…'` + `--layout=reverse` the panes render **preview / `ccs>` prompt / list** top-to-bottom. `border-bottom` draws the separator under the preview (`border-line` is the idiomatic synonym if the preview ever moves back to the side). This is the layout `ccs pick` ships.
+
   `ccs show <id>` can render recent pane activity (`tmux capture-pane`), cwd, git status, last status event, and timestamps.
 - `--prompt=STR` — set the prompt, e.g. `--prompt='session> '`.
 - `--bind=BINDINGS` — comma-separated key/event bindings. Use for the jump (`enter:become(...)`), preview scrolling (`ctrl-d:preview-half-page-down`), reload (`ctrl-r:reload(ccs list --format=fzf)`), etc.

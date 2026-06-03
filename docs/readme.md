@@ -28,30 +28,38 @@ exec form (`"command"` + `"args"`) avoids shell-profile output corrupting the ho
 {
   "hooks": {
     "SessionStart": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "SessionStart"] } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "active"] } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "UserPromptSubmit"] } ] }
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "Stop"] } ] }
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "idle"] } ] }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "SessionEnd"] } ] }
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "ended"] } ] }
     ],
     "Notification": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "Notification"] } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "waiting"] } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
+    ],
+    "ElicitationResult": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ]
   }
 }
 ```
+
+> The hook argument **is the ccs status**, not the Claude Code event name — the event→status mapping lives entirely here in `settings.json` and is retunable without rebuilding `ccs`. `PostToolUse` and `ElicitationResult` both throw `working`, which **clears a `waiting` badge the instant** a permission is granted or an elicitation is answered (instead of waiting for the next `Stop`). A `waiting` `Notification` whose `notification_type` is `idle_prompt` ("Claude is idle, type your next prompt") is demoted to `idle` so it doesn't raise the badge. Because the mapping is authoritative and unchecked, a mis-wired status is recorded as-is — set `CCS_DEBUG=1` to log hook errors to stderr.
 
 If `ccs` is not on the hook's PATH, use its absolute path as `"command"`.
 
 Test a hook manually (must print nothing and exit 0):
 
 ```sh
-echo '{"session_id":"t1","cwd":"'"$PWD"'","hook_event_name":"SessionStart","source":"startup"}' | ccs hook SessionStart
+echo '{"session_id":"t1","cwd":"'"$PWD"'","prompt":"hello"}' | ccs hook active
 echo $?   # -> 0
 ccs list --format json
 ```
@@ -78,9 +86,28 @@ Inside the picker:
 | `Ctrl-r` | reload the list |
 | type | fuzzy-search (see below) |
 
-The right-hand preview shows the session's recent pane output, cwd, status, and age.
+The preview (top pane, 65% height) shows the session's recent pane output, cwd, status, and age.
 
-## 3. Nerd Font icons
+> **One tracked session per pane.** Starting a fresh Claude session in a pane that already had one evicts the previous occupant, so the list never stacks stale duplicates for a reused pane.
+
+## 3. tmux status-bar badge
+
+`ccs status-bar` prints a bold-yellow badge with the count of sessions currently
+`waiting` for you (permission prompts, elicitations), or an empty line when none.
+Sessions that have been `waiting` longer than 30 minutes are aged off so the badge
+can't get stuck on a killed agent. Wire it into `~/.tmux.conf`:
+
+```tmux
+set -g status-interval 5
+set -g status-right-length 100
+set -g status-right '#(ccs status-bar) #[fg=cyan]%H:%M#[default] '
+```
+
+The hook path also fires `tmux refresh-client -S` after each update, so the badge
+appears or clears within ≤1s on the current client (other attached clients catch up
+on the next `status-interval` tick).
+
+## 4. Nerd Font icons
 
 The status column uses [Nerd Font](https://www.nerdfonts.com) glyphs, so set your
 terminal font to a patched Nerd Font (e.g. "JetBrainsMono Nerd Font"). Legend:
@@ -97,7 +124,7 @@ Sessions not attached to a tmux pane show their status icon dimmed. If you don't
 have a Nerd Font, the glyphs will render as tofu boxes; everything else still works.
 Set `NO_COLOR=1` (or `ccs list --no-color`) to disable ANSI colors.
 
-## 4. fzf search
+## 5. fzf search
 
 Typing in the picker fuzzy-matches across three columns:
 

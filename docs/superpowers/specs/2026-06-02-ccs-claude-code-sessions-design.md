@@ -4,6 +4,7 @@
 - **Date:** 2026-06-02
 - **Module:** `ccs` (Go 1.26, CGO required)
 - **Source of truth:** `docs/requirements.md` (spec) + `docs/{duckdb,fzf,tmux,claude-code-hooks}.md` (verified research)
+- **Superseded in part:** §4, §5, §7, §8, §13 are superseded by `2026-06-03-ccs-improvements-design.md`.
 
 ---
 

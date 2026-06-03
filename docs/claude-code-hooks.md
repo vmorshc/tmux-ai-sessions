@@ -129,7 +129,7 @@ Status precedence guidance (since events can race / run in parallel):
 - `Stop` → `idle` should only apply if no newer `UserPromptSubmit` arrived (compare timestamps), because `ccs` writes are async.
 - Recommend `ccs` store a monotonically increasing `seq`/timestamp per write and let the latest event win, rather than hard-coding precedence in the hook.
 
-Minimal viable set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `Notification`.** `PreToolUse`/`PostToolUse` are pure polish and add per-tool overhead, so gate them behind a config flag.
+Default set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `Notification` + `PostToolUse` + `ElicitationResult`.** `PostToolUse` and `ElicitationResult` are part of the default set: they flip `waiting`→`working` the instant a permission is granted or an elicitation is answered, instead of waiting for the next `Stop`. `PreToolUse` remains pure polish and is the only optional tool hook.
 
 ---
 
@@ -353,4 +353,4 @@ Both are side-effect-only like every other `ccs` hook: read stdin, upsert with a
 }
 ```
 
-> Matcher fields: `PostToolUse` matches on `tool_name`, `ElicitationResult` matches on the **MCP server name**. Omit / `""` = all tools / all servers. As with the optional `PreToolUse`/`PostToolUse` pair (§3), gate these behind a config flag — they add per-tool / per-elicitation overhead that only matters if you want sub-second `waiting`→`working` transitions.
+> Matcher fields: `PostToolUse` matches on `tool_name`, `ElicitationResult` matches on the **MCP server name**. Omit / `""` = all tools / all servers. Both are part of the **default** hook set (§3) — they give sub-second `waiting`→`working` transitions and the per-tool / per-elicitation overhead is negligible.

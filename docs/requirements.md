@@ -54,20 +54,39 @@
 | **tmux**    | Detect current session/window/pane in a hook; navigate to a known one; floating picker via popup running `ccs \| fzf`. | [`tmux.md`](./tmux.md) |
 | **Claude Code** | Validate the proposed hooks, document payloads, recommend the full useful set.    | [`claude-code-hooks.md`](./claude-code-hooks.md) |
 
-## Hooks — proposed configuration (source of events)
+## Hooks — configuration (source of events)
 
 ```json
 {
   "hooks": {
-    "SessionStart":     [{ "matcher": "startup|resume", "hooks": [{ "type": "command", "command": "ccs ..." }] }],
-    "UserPromptSubmit": [{                                "hooks": [{ "type": "command", "command": "ccs ..." }] }],
-    "PreToolUse":       [{ "matcher": "Bash",            "hooks": [{ "type": "command", "command": "ccs ..." }] }],
-    "Stop":             [{                                "hooks": [{ "type": "command", "command": "ccs ..." }] }]
+    "SessionStart": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "active"] } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "idle"] } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "ended"] } ] }
+    ],
+    "Notification": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "waiting"] } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
+    ],
+    "ElicitationResult": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
+    ]
   }
 }
 ```
 
-→ Validation and the recommended status-state mapping live in [`claude-code-hooks.md`](./claude-code-hooks.md).
+→ The event→status mapping is authoritative and lives entirely in `settings.json` (the hook
+argument **is** the ccs status). Payload semantics and event details live in
+[`claude-code-hooks.md`](./claude-code-hooks.md).
 
 ## Non-functional constraints
 
