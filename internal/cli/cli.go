@@ -137,7 +137,20 @@ func Rm(id string) error {
 	return st.Remove(context.Background(), id)
 }
 
-const fzfHeader = "  ST  SESSION                PATH                          TMUX          AGE"
+// pickScript builds the fzf picker pipeline. self is the ccs binary path. Visual
+// order top->bottom: preview (65%) / 'ccs>' prompt / session list. No header — the
+// colored status glyph is self-evident and `ccs show` describes the row.
+func pickScript(self string) string {
+	return fmt.Sprintf(
+		`%[1]s list --format fzf | fzf `+
+			`--delimiter='\t' --with-nth=1,2,3,4,5 --nth=2,3,4 --ansi `+
+			`--layout=reverse --no-sort --prompt='ccs> ' `+
+			`--preview '%[1]s show {7}' --preview-window='up,65%%,border-bottom,wrap' `+
+			`--bind 'ctrl-x:execute-silent(%[1]s rm {7})+reload(%[1]s list --format fzf)' `+
+			`--bind 'ctrl-r:reload(%[1]s list --format fzf)' `+
+			`--bind 'enter:become(%[1]s jump {6})'`,
+		self)
+}
 
 // Pick runs the self-contained fzf picker (preview + keybinds + jump on enter).
 func Pick() error {
@@ -148,17 +161,7 @@ func Pick() error {
 	if err != nil || self == "" {
 		self = "ccs"
 	}
-	script := fmt.Sprintf(
-		`%[1]s list --format fzf | fzf `+
-			`--delimiter='\t' --with-nth=1,2,3,4,5 --nth=2,3,4 --ansi `+
-			`--layout=reverse --no-sort --prompt='ccs> ' `+
-			`--header=%[2]q `+
-			`--preview '%[1]s show {7}' --preview-window='right,55%%,border-left,wrap' `+
-			`--bind 'ctrl-x:execute-silent(%[1]s rm {7})+reload(%[1]s list --format fzf)' `+
-			`--bind 'ctrl-r:reload(%[1]s list --format fzf)' `+
-			`--bind 'enter:become(%[1]s jump {6})'`,
-		self, fzfHeader)
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-c", pickScript(self))
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

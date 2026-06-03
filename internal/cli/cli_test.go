@@ -139,3 +139,22 @@ func TestStatusBarNoDBIsEmptyNoError(t *testing.T) {
 		t.Fatalf("StatusBar with no DB = %q, want empty line", buf.String())
 	}
 }
+
+func TestPickScriptLayout(t *testing.T) {
+	s := pickScript("ccs")
+	if strings.Contains(s, "--header") {
+		t.Errorf("pickScript still emits --header: %q", s)
+	}
+	if !strings.Contains(s, "up,65%,border-bottom,wrap") {
+		t.Errorf("pickScript missing preview-on-top window: %q", s)
+	}
+	if !strings.Contains(s, "--layout=reverse") {
+		t.Errorf("pickScript missing --layout=reverse: %q", s)
+	}
+	if !strings.Contains(s, "--preview 'ccs show {7}'") {
+		t.Errorf("pickScript missing preview command: %q", s)
+	}
+	if !strings.Contains(s, "become(ccs jump {6})") {
+		t.Errorf("pickScript missing enter/jump bind: %q", s)
+	}
+}
