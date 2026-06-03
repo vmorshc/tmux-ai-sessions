@@ -102,3 +102,14 @@ func Capture(paneID string, lines int) (string, error) {
 	out, err := run(args...)
 	return string(out), err
 }
+
+// RefreshStatus best-effort nudges the current client's status line. In-tmux only;
+// errors ignored (refresh-client -S exits 1 when detached, which is harmless). Only
+// the current client updates; other clients on the same session catch up on the next
+// status-interval tick.
+func RefreshStatus() {
+	if !InsideTmux() {
+		return
+	}
+	_, _ = run("refresh-client", "-S")
+}

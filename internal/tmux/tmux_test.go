@@ -109,3 +109,24 @@ func TestCaptureBuildsArgs(t *testing.T) {
 		t.Fatalf("capture args = %v, want %v", (*calls)[0], want)
 	}
 }
+
+func TestRefreshStatusInsideTmux(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
+	restore, calls := fakeRun(map[string]string{"refresh-client": ""})
+	defer restore()
+	RefreshStatus()
+	want := []string{"refresh-client", "-S"}
+	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
+		t.Fatalf("RefreshStatus calls = %v, want exactly one %v", *calls, want)
+	}
+}
+
+func TestRefreshStatusOutsideTmuxNoOp(t *testing.T) {
+	t.Setenv("TMUX", "")
+	restore, calls := fakeRun(map[string]string{})
+	defer restore()
+	RefreshStatus()
+	if len(*calls) != 0 {
+		t.Fatalf("RefreshStatus outside tmux made calls: %v", *calls)
+	}
+}
