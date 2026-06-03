@@ -6,5 +6,12 @@
 /dist/
 /out/
 
+# Compiled ccs binary (build artifact)
+/ccs
+
+# Local DuckDB files (the real DB lives under $XDG_DATA_HOME/ccs)
+*.db
+*.db.wal
+*.wal
 
 .claude/

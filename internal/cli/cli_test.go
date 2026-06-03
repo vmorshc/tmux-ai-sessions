@@ -1,0 +1,104 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"ccs/internal/paths"
+	"ccs/internal/store"
+)
+
+// seedDB points XDG_DATA_HOME at a temp dir and writes one session, so the
+// cli (which resolves the DB via paths.DBPath) reads from the same temp DB.
+func seedDB(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	path, err := paths.DBPath() // creates the ccs dir and returns the db path
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.Upsert(context.Background(), store.Session{
+		SessionID: "s1", Agent: "claude-code", Name: "demo",
+		Status: "working", Cwd: "/tmp/p", TmuxSessionName: "work",
+		TmuxWindowIndex: "1", TmuxPaneID: "%3", InTmux: true,
+		StartedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	})
+}
+
+func TestListFZFOutput(t *testing.T) {
+	seedDB(t)
+	var buf bytes.Buffer
+	if err := List("fzf", true, &buf); err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Split(strings.TrimRight(buf.String(), "\n"), "\t")
+	if len(fields) != 7 {
+		t.Fatalf("want 7 fields, got %d: %q", len(fields), buf.String())
+	}
+	if fields[6] != "s1" {
+		t.Errorf("session id field = %q, want s1", fields[6])
+	}
+}
+
+func TestListJSONOutput(t *testing.T) {
+	seedDB(t)
+	var buf bytes.Buffer
+	if err := List("json", true, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `"session_id": "s1"`) {
+		t.Fatalf("json missing session: %s", buf.String())
+	}
+}
+
+func TestListNoDBIsEmpty(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // no DB file written
+	var buf bytes.Buffer
+	if err := List("json", true, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(buf.String()) != "[]" {
+		t.Fatalf("List with no DB = %q, want []", buf.String())
+	}
+}
+
+func TestRmDeletesSession(t *testing.T) {
+	seedDB(t)
+	if err := Rm("s1"); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	List("json", true, &buf)
+	if strings.TrimSpace(buf.String()) != "[]" {
+		t.Fatalf("after Rm, list = %q, want []", buf.String())
+	}
+}
+
+func TestParseListFlags(t *testing.T) {
+	format, noColor := ParseListFlags([]string{"--format", "json", "--no-color"})
+	if format != "json" || !noColor {
+		t.Fatalf("got format=%q noColor=%v", format, noColor)
+	}
+	f2, nc2 := ParseListFlags(nil)
+	if f2 != "fzf" || nc2 {
+		t.Fatalf("defaults wrong: format=%q noColor=%v", f2, nc2)
+	}
+	f3, _ := ParseListFlags([]string{"--format=json"})
+	if f3 != "json" {
+		t.Fatalf("--format=json not parsed: %q", f3)
+	}
+}
+
+func TestJumpEmptyTargetErrors(t *testing.T) {
+	if err := Jump(""); err == nil {
+		t.Fatal("expected error for empty jump target")
+	}
+}
