@@ -1466,8 +1466,10 @@ Expected: build succeeds, `go vet` clean, `gofmt -l .` prints nothing, all tests
 
 Run:
 
+Run the whole block in **one** shell invocation so the `export` is in scope for every command (it isolates the smoke test from your real ccs DB):
+
 ```sh
-rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/ccs/sessions.db"
+export XDG_DATA_HOME=$(mktemp -d)   # isolate from the real ~/.local/share/ccs DB
 echo '{"session_id":"smoke1","cwd":"'"$PWD"'","prompt":"hello plan"}' | ./ccs hook working
 echo '{"session_id":"smoke1","notification_type":"permission_prompt"}' | ./ccs hook waiting
 ./ccs status-bar          # -> a bold-yellow "1 waiting" badge fragment
