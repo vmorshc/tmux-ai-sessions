@@ -845,10 +845,10 @@ func args(x session.Session) []any {
 }
 
 // Upsert inserts or updates a session. When the session is in tmux with a non-empty
-// pane id, it first evicts any *other* session bound to that pane (newest-per-pane
+// pane id, it first evicts any other session bound to that pane (newest-per-pane
 // wins) inside one transaction; otherwise it is the plain single-statement upsert.
-// The Go gate is load-bearing: a non-tmux row stores tmux_pane_id='' (never NULL),
-// so an ungated DELETE WHERE tmux_pane_id='' would wipe every other non-tmux row.
+// The Go gate is load-bearing: non-tmux rows store an empty (never NULL) pane id, so
+// an ungated DELETE keyed on tmux_pane_id would wipe every other non-tmux row.
 func (s *Store) Upsert(ctx context.Context, x session.Session) error {
 	if x.InTmux && x.TmuxPaneID != "" {
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -871,10 +871,33 @@ func (s *Store) Upsert(ctx context.Context, x session.Session) error {
 }
 ```
 
+Then fix the one pre-existing test that eviction necessarily breaks. `TestListOrdersNewestStartedFirst` upserts two *different* sessions via `sampleSession`, which defaults `TmuxPaneID:"%3", InTmux:true` — so once eviction lands, the second upsert evicts the first and the list drops to one row. Give the two sessions distinct pane ids so the test exercises ordering, not eviction (this is the **only** pre-existing test affected — every other multi-`Upsert` test reuses the same `session_id`, which the `session_id <> ?` clause makes a no-op):
+
+```go
+func TestListOrdersNewestStartedFirst(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	ctx := context.Background()
+	t0 := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+
+	old := sampleSession("old", t0)
+	old.TmuxPaneID = "%1"
+	newer := sampleSession("new", t0.Add(time.Hour))
+	newer.TmuxPaneID = "%2" // distinct pane so eviction doesn't delete "old"
+	st.Upsert(ctx, old)
+	st.Upsert(ctx, newer)
+
+	got, _ := st.List(ctx)
+	if len(got) != 2 || got[0].SessionID != "new" || got[1].SessionID != "old" {
+		t.Fatalf("List order = %v, want [new old]", ids(got))
+	}
+}
+```
+
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `go test ./internal/store`
-Expected: PASS (all store tests, including the three new ones).
+Expected: PASS — all store tests, including the three new eviction tests and the updated ordering test.
 
 - [ ] **Step 5: Commit**
 
