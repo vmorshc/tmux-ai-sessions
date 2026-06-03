@@ -149,6 +149,15 @@ func FZFLine(s session.Session, now time.Time, color bool) string {
 	return strings.Join(fields, "\t")
 }
 
+// WaitingBadge returns the tmux status fragment for n waiting sessions, or "" when
+// n <= 0. Uses the same bell glyph and bold-yellow language as the picker.
+func WaitingBadge(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("#[fg=black,bg=yellow,bold] %s %d waiting #[default]", glyphWaiting, n)
+}
+
 // JSON marshals sessions as the documented array contract.
 func JSON(sessions []session.Session) ([]byte, error) {
 	if sessions == nil {

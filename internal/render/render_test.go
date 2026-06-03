@@ -151,3 +151,19 @@ func TestJSONEmptyIsArray(t *testing.T) {
 		t.Fatalf("JSON(nil) = %q, want []", string(b))
 	}
 }
+
+func TestWaitingBadgeZeroIsEmpty(t *testing.T) {
+	if got := WaitingBadge(0); got != "" {
+		t.Errorf("WaitingBadge(0) = %q, want empty", got)
+	}
+	if got := WaitingBadge(-1); got != "" {
+		t.Errorf("WaitingBadge(-1) = %q, want empty", got)
+	}
+}
+
+func TestWaitingBadgeNonZero(t *testing.T) {
+	got := WaitingBadge(3)
+	if !strings.Contains(got, "3 waiting") || !strings.Contains(got, glyphWaiting) {
+		t.Fatalf("WaitingBadge(3) = %q, want the bell glyph and '3 waiting'", got)
+	}
+}
