@@ -64,7 +64,7 @@ Proposed config:
 | `transcript_path` | Path to the conversation `.jsonl` | Optional: store for later inspection |
 | `cwd` | Working dir when the hook fired | **Session PATH** (project the agent is in) |
 | `permission_mode` | `default` / `plan` / `acceptEdits` / `auto` / `dontAsk` / `bypassPermissions` (not all events send it) | Optional status detail |
-| `hook_event_name` | The event that fired | Sanity check vs. the `ccs hook <event>` arg |
+| `hook_event_name` | The event that fired | (unused — `ccs hook <status>` is passed a status, not an event name) |
 
 ### Event-specific fields (the ones `ccs` cares about)
 
@@ -104,7 +104,7 @@ Proposed config:
 
 ## 3. Recommended hook set + status mapping
 
-This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agnostic: each hook just calls `ccs hook <event>` and `ccs` derives status from the event + payload.
+This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agnostic via **direct-throw**: each hook passes a **ccs status** directly (`ccs hook <status>`, one of `active`/`working`/`idle`/`waiting`/`ended`), and the Claude-Code-event→status mapping lives entirely in `settings.json` (see the example config in §4 and the canonical set in `readme.md`). The `` `ccs` status `` column below is the *intent* per event; the concrete arg thrown is the matching one of the five statuses (e.g. `running-tool`/`waiting-for-input` collapse to `working`/`waiting`). `ccs` applies one Claude-specific refinement: a `Notification` with `notification_type: idle_prompt` is demoted from `waiting` to `idle` (see §5).
 
 | Hook | Fires when | `ccs` status | Data captured |
 |---|---|---|---|
@@ -137,25 +137,31 @@ Default set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `No
 
 ### Invocation pattern
 
-Have every hook call the same binary with the event name as a subcommand; `ccs` reads the JSON from stdin and resolves tmux from its own env:
+Have every hook throw its mapped **ccs status** as the subcommand argument; `ccs` reads the JSON from stdin and resolves tmux from its own env:
 
 ```sh
-ccs hook SessionStart      # JSON arrives on stdin; tmux from $TMUX_PANE
+ccs hook active      # mapped from SessionStart; JSON arrives on stdin; tmux from $TMUX_PANE
 ```
 
-`ccs hook <event>` flow:
+`ccs hook <status>` flow:
 
-1. Read all of stdin (the JSON). Parse `session_id`, `cwd`, `hook_event_name`, plus event-specific fields.
-2. Read tmux location from env (`$TMUX_PANE`, `$TMUX`) and resolve via `tmux display-message -p -t "$TMUX_PANE" …` if available.
-3. Upsert the session record + derived status into the `ccs` store.
-4. **Always `exit 0`** (see below), even on internal error, and produce **no stdout** unless you deliberately want to inject context.
+1. Validate the status arg (`active`/`working`/`idle`/`waiting`/`ended`); an unknown value is a silent no-op.
+2. Read all of stdin (the JSON). Parse `session_id`, `cwd`, plus the fields used for the name (`prompt`/`session_title`) and the idle_prompt refinement (`notification_type`).
+3. Read tmux location from env (`$TMUX_PANE`, `$TMUX`) and resolve via `tmux display-message -p -t "$TMUX_PANE" …` if available.
+4. Upsert the session record + status into the `ccs` store.
+5. **Always `exit 0`** (see below), even on internal error, and produce **no stdout** unless you deliberately want to inject context.
 
 Go skeleton:
 
 ```go
-func runHook(event string) {
+func runHook(statusArg string) { // statusArg is a ccs status ("working"…), not an event name
     // Never let a panic or error reach a non-zero exit.
     defer func() { _ = recover(); os.Exit(0) }()
+
+    status, ok := parseStatus(statusArg) // active/working/idle/waiting/ended
+    if !ok {
+        return // unknown status → silent no-op
+    }
 
     var p struct {
         SessionID      string          `json:"session_id"`
@@ -174,14 +180,19 @@ func runHook(event string) {
     b, _ := io.ReadAll(os.Stdin)
     _ = json.Unmarshal(b, &p) // tolerate partial/empty stdin
 
+    // The one Claude-specific refinement, confined to the hook boundary:
+    if status == "waiting" && p.NotificationType == "idle_prompt" {
+        status = "idle"
+    }
+
     loc := resolveTmuxLocation() // reads $TMUX_PANE etc.; ok if empty
 
     _ = store.Upsert(record{
         ID:     p.SessionID,
         Path:   p.Cwd,
-        Status: statusFor(event, &p),
+        Status: status,
         Tmux:   loc,
-        // set Name from p.Prompt on first UserPromptSubmit only
+        // set Name from p.Prompt (else p.SessionTitle) on first sight
     })
     // exit 0 via deferred recover/os.Exit
 }
@@ -218,28 +229,28 @@ Place in `~/.claude/settings.json` (global, all projects) or `.claude/settings.j
       {
         "matcher": "",
         "hooks": [
-          { "type": "command", "command": "ccs hook SessionStart" }
+          { "type": "command", "command": "ccs", "args": ["hook", "active"] }
         ]
       }
     ],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "ccs hook UserPromptSubmit" }
+          { "type": "command", "command": "ccs", "args": ["hook", "working"] }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "ccs hook Stop" }
+          { "type": "command", "command": "ccs", "args": ["hook", "idle"] }
         ]
       }
     ],
     "SessionEnd": [
       {
         "hooks": [
-          { "type": "command", "command": "ccs hook SessionEnd" }
+          { "type": "command", "command": "ccs", "args": ["hook", "ended"] }
         ]
       }
     ],
@@ -247,7 +258,7 @@ Place in `~/.claude/settings.json` (global, all projects) or `.claude/settings.j
       {
         "matcher": "",
         "hooks": [
-          { "type": "command", "command": "ccs hook Notification" }
+          { "type": "command", "command": "ccs", "args": ["hook", "waiting"] }
         ]
       }
     ]
@@ -255,16 +266,13 @@ Place in `~/.claude/settings.json` (global, all projects) or `.claude/settings.j
 }
 ```
 
-Optional per-tool tracking (gate behind a flag; matches all tools, not just `Bash`):
+Optional extra granularity — mark the session `working` the moment a tool *starts* (`PostToolUse`→`working` is already in the default set above; matches all tools, not just `Bash`):
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs hook PreToolUse" } ] }
-    ],
-    "PostToolUse": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs hook PostToolUse" } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ]
   }
 }
@@ -276,11 +284,11 @@ Notes on the config:
 - The proposed `PreToolUse` matcher `"Bash"` is correct, but I made the optional tool hooks match `""` (all tools) since "running a tool" status shouldn't be Bash-only.
 - `type` must be `"command"`. Adding `"args": []` switches to **exec form** (no shell, no profile sourcing) and avoids the documented "JSON validation failed" pitfall where a non-interactive shell profile prints to stdout. Since `ccs` itself reads stdin and is invoked as a bare command, exec form is a safe hardening:
   ```json
-  { "type": "command", "command": "ccs", "args": ["hook", "SessionStart"] }
+  { "type": "command", "command": "ccs", "args": ["hook", "active"] }
   ```
 - Test any hook manually before shipping:
   ```sh
-  echo '{"session_id":"t1","cwd":"'$PWD'","hook_event_name":"SessionStart","source":"startup"}' | ccs hook SessionStart
+  echo '{"session_id":"t1","cwd":"'$PWD'","source":"startup"}' | ccs hook active
   echo $?   # must be 0
   ```
 - Default command-hook timeout is 600s, but `UserPromptSubmit` lowers it to 30s. `ccs` hooks should finish in milliseconds, so this is a non-issue as long as the store write is local/fast.
@@ -344,10 +352,10 @@ Both are side-effect-only like every other `ccs` hook: read stdin, upsert with a
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "PostToolUse"] } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ],
     "ElicitationResult": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "ElicitationResult"] } ] }
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ]
   }
 }
