@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"time"
 
+	"ccs/internal/session"
+
 	_ "github.com/duckdb/duckdb-go/v2" // registers the "duckdb" driver
 )
 
@@ -104,8 +106,8 @@ const selectCols = `session_id, agent,
 
 type rowScanner interface{ Scan(dest ...any) error }
 
-func scanSession(sc rowScanner) (Session, error) {
-	var s Session
+func scanSession(sc rowScanner) (session.Session, error) {
+	var s session.Session
 	err := sc.Scan(
 		&s.SessionID, &s.Agent, &s.Name, &s.Status, &s.Cwd,
 		&s.TmuxSessionID, &s.TmuxSessionName, &s.TmuxWindowID, &s.TmuxWindowIndex, &s.TmuxWindowName,
@@ -117,14 +119,14 @@ func scanSession(sc rowScanner) (Session, error) {
 }
 
 // List returns all sessions, newest-started first.
-func (s *Store) List(ctx context.Context) ([]Session, error) {
+func (s *Store) List(ctx context.Context) ([]session.Session, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+selectCols+`
 		FROM sessions ORDER BY COALESCE(started_at, updated_at) DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Session
+	var out []session.Session
 	for rows.Next() {
 		sess, err := scanSession(rows)
 		if err != nil {
@@ -170,7 +172,7 @@ ON CONFLICT (session_id) DO UPDATE SET
 	updated_at        = excluded.updated_at`
 
 // Upsert inserts a new session or updates an existing one per the category rules.
-func (s *Store) Upsert(ctx context.Context, x Session) error {
+func (s *Store) Upsert(ctx context.Context, x session.Session) error {
 	_, err := s.db.ExecContext(ctx, upsertSQL,
 		x.SessionID, x.Agent, x.Name, x.Status, x.Cwd,
 		x.TmuxSessionID, x.TmuxSessionName, x.TmuxWindowID, x.TmuxWindowIndex, x.TmuxWindowName,
@@ -182,7 +184,7 @@ func (s *Store) Upsert(ctx context.Context, x Session) error {
 }
 
 // Get returns one session by id.
-func (s *Store) Get(ctx context.Context, id string) (Session, error) {
+func (s *Store) Get(ctx context.Context, id string) (session.Session, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+selectCols+` FROM sessions WHERE session_id = ?`, id)
 	return scanSession(row)
 }

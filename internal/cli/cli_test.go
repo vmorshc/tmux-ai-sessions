@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ccs/internal/paths"
+	"ccs/internal/session"
 	"ccs/internal/store"
 )
 
@@ -25,7 +26,7 @@ func seedDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Upsert(context.Background(), store.Session{
+	st.Upsert(context.Background(), session.Session{
 		SessionID: "s1", Agent: "claude-code", Name: "demo",
 		Status: "working", Cwd: "/tmp/p", TmuxSessionName: "work",
 		TmuxWindowIndex: "1", TmuxPaneID: "%3", InTmux: true,

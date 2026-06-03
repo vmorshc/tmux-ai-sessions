@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ccs/internal/store"
+	"ccs/internal/session"
 )
 
 // Nerd Font status glyphs (verified against glyphnames.json v3.4.0).
@@ -69,30 +69,30 @@ func RelTime(now, t time.Time) string {
 	}
 }
 
-func glyphFor(status string) string {
+func glyphFor(status session.Status) string {
 	switch status {
-	case "active":
+	case session.Active:
 		return glyphActive
-	case "working":
+	case session.Working:
 		return glyphWorking
-	case "idle":
+	case session.Idle:
 		return glyphIdle
-	case "waiting":
+	case session.Waiting:
 		return glyphWaiting
-	case "ended":
+	case session.Ended:
 		return glyphEnded
 	default:
 		return glyphIdle
 	}
 }
 
-func colorFor(status string) string {
+func colorFor(status session.Status) string {
 	switch status {
-	case "active":
+	case session.Active:
 		return ansiGreen
-	case "working":
+	case session.Working:
 		return ansiYellow
-	case "waiting":
+	case session.Waiting:
 		return ansiBoldYellow
 	default: // idle, ended, unknown
 		return ansiDim
@@ -101,7 +101,7 @@ func colorFor(status string) string {
 
 // Icon returns field-1 content: "<glyph> " (glyph + trailing space). When color
 // is true the glyph is ANSI-wrapped; non-tmux sessions are forced dim grey.
-func Icon(status string, inTmux, color bool) string {
+func Icon(status session.Status, inTmux, color bool) string {
 	g := glyphFor(status)
 	if !color {
 		return g + " "
@@ -132,7 +132,7 @@ func padRight(s string, n int) string {
 // FZFLine emits the 7-field tab-separated picker line for a session.
 // Fields: icon, name, path, tmux(session:window), age, pane_id, session_id.
 // Fields 6-7 are always present (fzf --with-nth hides them from display).
-func FZFLine(s store.Session, now time.Time, color bool) string {
+func FZFLine(s session.Session, now time.Time, color bool) string {
 	tmuxLabel := "-"
 	if s.InTmux {
 		tmuxLabel = Sanitize(s.TmuxSessionName + ":" + s.TmuxWindowIndex)
@@ -150,9 +150,9 @@ func FZFLine(s store.Session, now time.Time, color bool) string {
 }
 
 // JSON marshals sessions as the documented array contract.
-func JSON(sessions []store.Session) ([]byte, error) {
+func JSON(sessions []session.Session) ([]byte, error) {
 	if sessions == nil {
-		sessions = []store.Session{}
+		sessions = []session.Session{}
 	}
 	return json.MarshalIndent(sessions, "", "  ")
 }

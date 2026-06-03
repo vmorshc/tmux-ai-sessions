@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ccs/internal/session"
 )
 
 func tempDBPath(t *testing.T) string {
@@ -31,8 +33,8 @@ func TestOpenCreatesSchemaAndCloses(t *testing.T) {
 }
 
 // sampleSession is a helper reused by later tests.
-func sampleSession(id string, started time.Time) Session {
-	return Session{
+func sampleSession(id string, started time.Time) session.Session {
+	return session.Session{
 		SessionID:       id,
 		Agent:           "claude-code",
 		Name:            "demo " + id,
@@ -209,7 +211,7 @@ func TestOpenRetriesUntilLockReleased(t *testing.T) {
 	st.Close()
 }
 
-func ids(ss []Session) []string {
+func ids(ss []session.Session) []string {
 	out := make([]string, len(ss))
 	for i, s := range ss {
 		out[i] = s.SessionID

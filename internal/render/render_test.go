@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"ccs/internal/store"
+	"ccs/internal/session"
 )
 
 func TestSanitizeStripsTabsAndNewlines(t *testing.T) {
@@ -73,7 +73,7 @@ func TestIconNoColor(t *testing.T) {
 
 func TestFZFLineFields(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	s := store.Session{
+	s := session.Session{
 		SessionID:       "id-1",
 		Name:            "refactor\tauth",
 		Status:          "working",
@@ -108,7 +108,7 @@ func TestFZFLineFields(t *testing.T) {
 
 func TestFZFLineNonTmuxLabel(t *testing.T) {
 	now := time.Now()
-	s := store.Session{SessionID: "x", Status: "ended", InTmux: false, UpdatedAt: now}
+	s := session.Session{SessionID: "x", Status: "ended", InTmux: false, UpdatedAt: now}
 	fields := strings.Split(FZFLine(s, now, false), "\t")
 	if strings.TrimSpace(fields[3]) != "-" {
 		t.Fatalf("non-tmux field 4 = %q, want -", fields[3])
@@ -117,12 +117,12 @@ func TestFZFLineNonTmuxLabel(t *testing.T) {
 
 func TestJSONContract(t *testing.T) {
 	started := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	s := store.Session{
+	s := session.Session{
 		SessionID: "abc123", Agent: "claude-code", Name: "demo",
 		Status: "working", Cwd: "/tmp", InTmux: true,
 		StartedAt: started, UpdatedAt: started.Add(time.Minute),
 	}
-	b, err := JSON([]store.Session{s})
+	b, err := JSON([]session.Session{s})
 	if err != nil {
 		t.Fatal(err)
 	}
