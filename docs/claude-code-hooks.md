@@ -79,6 +79,8 @@ Proposed config:
 | `Notification` | `message` (text), `notification_type` (`permission_prompt` / `idle_prompt` / `auth_success` / `elicitation_dialog` / `elicitation_complete` / `elicitation_response`) | `notification_type` distinguishes "waiting for permission" vs "idle/waiting for prompt" |
 | `SubagentStop` | `agent_type`, `subagent_id` | Optional |
 | `PreCompact` | (matcher `manual`/`auto`; minimal fields) | Optional |
+| `Elicitation` | (matcher = MCP server name); fires when an MCP server requests user input during a tool call | Marks an elicitation **wait** (user is being asked for info) |
+| `ElicitationResult` | (matcher = MCP server name); `action` (`accept`/`decline`/`cancel`), `content` (field values) | Fires **after the user responds**, before the answer goes back to the server — **clears** the elicitation wait. See §5 |
 
 > Do **not** invent fields. There is no `tmux_pane`, `window`, or `host` in the JSON. There is no human "name" field either — `UserPromptSubmit.prompt` (first prompt) or `SessionStart.session_title` are the closest things.
 
@@ -112,9 +114,13 @@ This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agn
 | `SessionEnd` | Session terminates | `ended` | `reason` (`clear`/`logout`/`prompt_input_exit`/`other`/…); mark session ended/removable |
 | `Notification` | Claude needs attention | `waiting-for-input` | `notification_type`: `permission_prompt` → waiting-for-permission; `idle_prompt` → idle/awaiting-prompt; `message` for display |
 | `PreToolUse` *(optional)* | Before a tool call | `running-tool` | `tool_name` (+ `tool_input.command` for Bash) |
-| `PostToolUse` *(optional)* | After a tool call succeeds | back to `working` | `tool_name`, `tool_result` size/exit |
+| `PostToolUse` *(optional)* | After a tool call succeeds | back to `working` (**clears a `permission_prompt` wait** — the tool only runs once the user granted it; see §5) | `tool_name`, `tool_result` size/exit |
+| `ElicitationResult` *(optional)* | After the user answers an MCP elicitation | back to `working` (**clears an `elicitation_dialog` wait** — see §5) | `action` (`accept`/`decline`/`cancel`), `content` |
+| `PermissionRequest` *(optional)* | A permission dialog **appears** (before the user decides) | `waiting` (redundant with `Notification`→`permission_prompt`) | `tool_name`, `tool_input`, `permission_suggestions` |
 | `SubagentStop` *(optional)* | A subagent finishes | (no top-level change) | `agent_type`, `subagent_id` — useful if `ccs` tracks subagents |
 | `PreCompact` *(optional)* | Before context compaction | (transient note) | matcher `manual`/`auto` |
+
+> **Moving a session *out* of `waiting`** (the user granted permission or provided the asked-for info) has no dedicated "granted" event — `ccs` infers it from the next lifecycle event. See **§5** for the verified events, ordering, and the extra hooks to subscribe to.
 
 Status precedence guidance (since events can race / run in parallel):
 
@@ -286,3 +292,65 @@ Notes on the config:
 - If `ccs` ever blocks on `Stop` (it should not), respect `stop_hook_active`: exit 0 when it's `true` to avoid the 8-iteration block cap.
 - `Notification` `notification_type` is the signal for the "waiting" sub-states; `idle_prompt` ≈ idle/awaiting-prompt, `permission_prompt` ≈ blocked on approval.
 - API-error turn ends fire `StopFailure`, not `Stop`. If `ccs` wants to flag errored sessions, add a `StopFailure` hook → status `error`.
+
+---
+
+## 5. Resolving the `waiting` status — permission grants & elicitation responses
+
+> Answers: *"Is there a Claude Code hook for when I **granted permission** or **provided the asked-for info**, so I can move a session out of `waiting`?"* All events, field names, and the firing order below were verified against the current reference (June 2026) — they appear in the canonical hooks lifecycle table.
+
+A session enters `waiting` from a `Notification`:
+
+| `notification_type` | What the user is being asked | Also signalled by |
+|---|---|---|
+| `permission_prompt` | approve/deny a tool call | the `PermissionRequest` event (fires at the same moment) |
+| `elicitation_dialog` | fill in input an MCP server requested | the `Elicitation` event |
+| `idle_prompt` | nothing pending — type your next prompt | — |
+
+### There is no "permission granted" hook
+
+Claude Code does **not** emit an event when the user clicks *allow*. The only permission-path event is **`PermissionRequest`**, and it fires *"when a permission dialog **appears**"* — i.e. **before the user decides** (its purpose is to let a hook auto-allow/deny). So `PermissionRequest` marks *entering* `waiting`, never leaving it.
+
+Instead, `ccs` infers "the user dealt with it" from the **next lifecycle event** for that session. The verified order around a tool call is:
+
+```
+PreToolUse → PermissionRequest (dialog appears = waiting) → [user grants] → PostToolUse / PostToolUseFailure → PostToolBatch
+```
+
+So the events that **clear `waiting`** are:
+
+| User action | Hook that fires next | Suggested status |
+|---|---|---|
+| **Granted permission** (tool then runs) | `PostToolUse` (*"after a tool call succeeds"*), or `PostToolUseFailure` if it errored; `PostToolBatch` after a parallel batch resolves | `working` / `running-tool` |
+| **Provided requested info** (MCP elicitation) | `ElicitationResult` — *"after a user responds to an MCP elicitation, before the response is sent back to the server"*; carries `action` = `accept`/`decline`/`cancel` | `working` (tool resumes → `running-tool`) |
+| **Answered an `idle_prompt`** with a new message | `UserPromptSubmit` | `working` |
+| **Did nothing / Claude finished or was interrupted** | `Stop` (turn ended) | `idle` |
+
+### Caveats
+
+- **`PermissionDenied` is not a manual-deny signal.** It fires *"when a tool call is denied by the **auto mode classifier**"* — i.e. in auto/`dontAsk` modes, **not** when a human clicks "No" in the interactive dialog. A manual deny gives Claude feedback and the turn continues, so the next event is simply whatever Claude does next (another tool, or `Stop`). Don't rely on `PermissionDenied` to detect a human decline.
+- `Notification` also emits `elicitation_complete` / `elicitation_response` and `auth_success`. These are Notification-channel signals that the elicitation/auth flow finished — redundant with `ElicitationResult`, but available if you'd rather key off the `Notification` event you already subscribe to.
+
+### What to add to `ccs`
+
+The existing **"latest event wins"** rule (§3) already does the right thing — *provided `ccs` subscribes to the resolving events.* The minimal set (`SessionStart`/`UserPromptSubmit`/`Stop`/`SessionEnd`/`Notification`) clears a `permission_prompt` wait only on the next `Stop` or `UserPromptSubmit`; it can't tell that a tool just resumed. To flip `waiting` → `working` **the moment** permission is granted or info is provided, add:
+
+- **`PostToolUse`** (and optionally `PostToolUseFailure` / `PostToolBatch`) → permission was granted, tool ran → `working`/`running-tool`.
+- **`ElicitationResult`** → requested info provided → `working`.
+
+Both are side-effect-only like every other `ccs` hook: read stdin, upsert with a fresh timestamp, print nothing, **always `exit 0`**.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "PostToolUse"] } ] }
+    ],
+    "ElicitationResult": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "ElicitationResult"] } ] }
+    ]
+  }
+}
+```
+
+> Matcher fields: `PostToolUse` matches on `tool_name`, `ElicitationResult` matches on the **MCP server name**. Omit / `""` = all tools / all servers. As with the optional `PreToolUse`/`PostToolUse` pair (§3), gate these behind a config flag — they add per-tool / per-elicitation overhead that only matters if you want sub-second `waiting`→`working` transitions.
