@@ -43,20 +43,23 @@ func main() {
 		if err := cli.Pick(); err != nil {
 			fail(err)
 		}
+	case "status-bar":
+		_ = cli.StatusBar(os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "ccs: unknown command %q\n", args[0])
 		os.Exit(1)
 	}
 }
 
-// dispatchHook runs a hook and ALWAYS exits 0, even on panic or error, so it
-// can never disrupt the agent. stdout stays silent.
-func dispatchHook(event string) {
+// dispatchHook runs a hook and ALWAYS exits 0, even on panic or error, so it can
+// never disrupt the agent. The first arg is a ccs status (e.g. "working"). stdout
+// stays silent.
+func dispatchHook(statusArg string) {
 	defer func() {
 		_ = recover()
 		os.Exit(0)
 	}()
-	if err := hook.Run(event); err != nil && os.Getenv("CCS_DEBUG") != "" {
+	if err := hook.Run(statusArg); err != nil && os.Getenv("CCS_DEBUG") != "" {
 		fmt.Fprintln(os.Stderr, "ccs hook error:", err)
 	}
 	os.Exit(0)
