@@ -146,8 +146,12 @@ func TestListOrdersNewestStartedFirst(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 
-	st.Upsert(ctx, sampleSession("old", t0))
-	st.Upsert(ctx, sampleSession("new", t0.Add(time.Hour)))
+	old := sampleSession("old", t0)
+	old.TmuxPaneID = "%1"
+	newer := sampleSession("new", t0.Add(time.Hour))
+	newer.TmuxPaneID = "%2" // distinct pane so eviction doesn't delete "old"
+	st.Upsert(ctx, old)
+	st.Upsert(ctx, newer)
 
 	got, _ := st.List(ctx)
 	if len(got) != 2 || got[0].SessionID != "new" || got[1].SessionID != "old" {
@@ -254,5 +258,62 @@ func TestListAndGetTolerateNullColumns(t *testing.T) {
 	}
 	if one.Source != "" || one.Model != "" {
 		t.Errorf("expected empty source/model, got %q / %q", one.Source, one.Model)
+	}
+}
+
+func TestUpsertEvictsPaneOccupant(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	ctx := context.Background()
+	t0 := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+
+	st.Upsert(ctx, sampleSession("old", t0)) // pane %3
+	newer := sampleSession("new", t0.Add(time.Minute))
+	newer.TmuxPaneID = "%3" // same pane, different session_id
+	st.Upsert(ctx, newer)
+
+	got, _ := st.List(ctx)
+	if len(got) != 1 || got[0].SessionID != "new" {
+		t.Fatalf("pane eviction: got %v, want exactly [new]", ids(got))
+	}
+}
+
+func TestUpsertNonTmuxRowsCoexist(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	ctx := context.Background()
+	t0 := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+
+	for _, id := range []string{"a", "b"} {
+		s := sampleSession(id, t0)
+		s.InTmux = false
+		s.TmuxPaneID = "" // empty pane id (the non-tmux case)
+		st.Upsert(ctx, s)
+	}
+
+	got, _ := st.List(ctx)
+	if len(got) != 2 {
+		t.Fatalf("non-tmux coexist: got %d rows, want 2 (the Go gate must skip the DELETE)", len(got))
+	}
+}
+
+func TestUpsertSamePaneSameSessionIsNoOp(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	ctx := context.Background()
+	t0 := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+
+	st.Upsert(ctx, sampleSession("s1", t0)) // pane %3
+	again := sampleSession("s1", t0)
+	again.Status = "idle"
+	again.UpdatedAt = t0.Add(time.Minute)
+	st.Upsert(ctx, again)
+
+	got, _ := st.List(ctx)
+	if len(got) != 1 || got[0].SessionID != "s1" {
+		t.Fatalf("same-session re-fire: got %v, want [s1]", ids(got))
+	}
+	if got[0].Status != "idle" {
+		t.Errorf("status = %q, want idle (re-fire still updates the row)", got[0].Status)
 	}
 }

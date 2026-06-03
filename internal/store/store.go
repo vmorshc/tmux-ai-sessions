@@ -171,15 +171,40 @@ ON CONFLICT (session_id) DO UPDATE SET
 	started_at        = COALESCE(sessions.started_at, excluded.started_at),
 	updated_at        = excluded.updated_at`
 
-// Upsert inserts a new session or updates an existing one per the category rules.
-func (s *Store) Upsert(ctx context.Context, x session.Session) error {
-	_, err := s.db.ExecContext(ctx, upsertSQL,
+// args returns the positional arguments for upsertSQL in column order.
+func args(x session.Session) []any {
+	return []any{
 		x.SessionID, x.Agent, x.Name, x.Status, x.Cwd,
 		x.TmuxSessionID, x.TmuxSessionName, x.TmuxWindowID, x.TmuxWindowIndex, x.TmuxWindowName,
 		x.TmuxPaneID, x.TmuxPaneIndex, x.InTmux,
 		x.Source, x.Model, x.NotificationType, x.TranscriptPath,
 		x.StartedAt, x.UpdatedAt,
-	)
+	}
+}
+
+// Upsert inserts or updates a session. When the session is in tmux with a non-empty
+// pane id, it first evicts any other session bound to that pane (newest-per-pane
+// wins) inside one transaction; otherwise it is the plain single-statement upsert.
+// The Go gate is load-bearing: non-tmux rows store an empty (never NULL) pane id, so
+// an ungated DELETE keyed on tmux_pane_id would wipe every other non-tmux row.
+func (s *Store) Upsert(ctx context.Context, x session.Session) error {
+	if x.InTmux && x.TmuxPaneID != "" {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback() // no-op after Commit
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM sessions WHERE tmux_pane_id = ? AND session_id <> ?`,
+			x.TmuxPaneID, x.SessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, upsertSQL, args(x)...); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	_, err := s.db.ExecContext(ctx, upsertSQL, args(x)...)
 	return err
 }
 
