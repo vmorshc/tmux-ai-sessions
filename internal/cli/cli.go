@@ -13,6 +13,7 @@ import (
 
 	"ccs/internal/paths"
 	"ccs/internal/render"
+	"ccs/internal/session"
 	"ccs/internal/store"
 	"ccs/internal/tmux"
 )
@@ -162,4 +163,48 @@ func Pick() error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+const waitingStale = 30 * time.Minute
+
+// StatusBar prints a tmux status fragment: a bell badge when sessions wait, else an
+// empty line. It NEVER returns an error — any failure (missing DB, a writer holding
+// the lock, a read error) prints an empty line so the status bar never breaks.
+func StatusBar(w io.Writer) error {
+	dbPath, err := paths.DBPath()
+	if err != nil {
+		fmt.Fprintln(w)
+		return nil
+	}
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(w)
+		return nil
+	}
+	st, err := store.OpenReadOnly(dbPath)
+	if err != nil {
+		fmt.Fprintln(w)
+		return nil
+	}
+	defer st.Close()
+	sessions, err := st.List(context.Background())
+	if err != nil {
+		fmt.Fprintln(w)
+		return nil
+	}
+	statusBar(w, sessions, time.Now())
+	return nil
+}
+
+// statusBar is the testable core: count session.Waiting within the freshness window.
+// The window is mandatory — a killed agent (no SessionEnd) whose pane is never reused,
+// or any non-tmux waiting row, would otherwise be counted forever.
+func statusBar(w io.Writer, sessions []session.Session, now time.Time) {
+	n := 0
+	cutoff := now.Add(-waitingStale)
+	for _, s := range sessions {
+		if s.Status == session.Waiting && s.UpdatedAt.After(cutoff) {
+			n++
+		}
+	}
+	fmt.Fprintln(w, render.WaitingBadge(n))
 }

@@ -103,3 +103,39 @@ func TestJumpEmptyTargetErrors(t *testing.T) {
 		t.Fatal("expected error for empty jump target")
 	}
 }
+
+func TestStatusBarCountsFreshWaiting(t *testing.T) {
+	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
+	sessions := []session.Session{
+		{SessionID: "a", Status: session.Waiting, UpdatedAt: now.Add(-1 * time.Minute)},
+		{SessionID: "b", Status: session.Waiting, UpdatedAt: now.Add(-2 * time.Hour)}, // stale -> excluded
+		{SessionID: "c", Status: session.Idle, UpdatedAt: now},                        // not waiting
+		{SessionID: "d", Status: session.Ended, UpdatedAt: now},                       // not waiting
+		{SessionID: "e", Status: session.Waiting, UpdatedAt: now.Add(-5 * time.Minute)},
+	}
+	var buf bytes.Buffer
+	statusBar(&buf, sessions, now)
+	if out := buf.String(); !strings.Contains(out, "2 waiting") {
+		t.Fatalf("statusBar = %q, want '2 waiting' (a + e; b is stale)", out)
+	}
+}
+
+func TestStatusBarZeroIsEmptyLine(t *testing.T) {
+	now := time.Now()
+	var buf bytes.Buffer
+	statusBar(&buf, []session.Session{{SessionID: "x", Status: session.Idle, UpdatedAt: now}}, now)
+	if strings.TrimSpace(buf.String()) != "" {
+		t.Fatalf("statusBar with no waiting = %q, want empty", buf.String())
+	}
+}
+
+func TestStatusBarNoDBIsEmptyNoError(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // no DB file written
+	var buf bytes.Buffer
+	if err := StatusBar(&buf); err != nil {
+		t.Fatalf("StatusBar returned error: %v", err)
+	}
+	if strings.TrimSpace(buf.String()) != "" {
+		t.Fatalf("StatusBar with no DB = %q, want empty line", buf.String())
+	}
+}
