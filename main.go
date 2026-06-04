@@ -9,6 +9,10 @@ import (
 	"ccs/internal/hook"
 )
 
+// version is the ccs build version, set at release time via
+// -ldflags "-X main.version=<tag>". Defaults to "dev" for local builds.
+var version = "dev"
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -45,6 +49,8 @@ func main() {
 		}
 	case "status-bar":
 		_ = cli.StatusBar(os.Stdout)
+	case "version", "--version", "-v":
+		fmt.Printf("ccs %s\n", version)
 	default:
 		fmt.Fprintf(os.Stderr, "ccs: unknown command %q\n", args[0])
 		os.Exit(1)

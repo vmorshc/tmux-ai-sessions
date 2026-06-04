@@ -1,0 +1,68 @@
+name: release
+
+# Build native macOS binaries and attach them to a GitHub Release.
+# CGO + the statically-linked DuckDB lib mean we cannot cross-compile, so each
+# architecture is built on a runner of that architecture (arm64 + amd64).
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to (re)build and release, e.g. v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: ${{ matrix.goarch }} (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15        # Apple Silicon
+            goarch: arm64
+          - runner: macos-15-intel  # Intel (free tier through ~2027)
+            goarch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Resolve tag
+        id: meta
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build (native, CGO on)
+        run: |
+          go env GOOS GOARCH
+          make dist VERSION='${{ steps.meta.outputs.tag }}'
+
+      - name: Checksum
+        working-directory: dist
+        run: shasum -a 256 "ccs-darwin-${{ matrix.goarch }}" > "ccs-darwin-${{ matrix.goarch }}.sha256"
+
+      - name: Smoke test
+        run: ./dist/ccs-darwin-${{ matrix.goarch }} version
+
+      - name: Publish to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/ccs-darwin-${{ matrix.goarch }}
+            dist/ccs-darwin-${{ matrix.goarch }}.sha256

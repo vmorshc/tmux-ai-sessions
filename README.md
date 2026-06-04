@@ -1,18 +1,54 @@
 # ccs — Claude Code Sessions
 
+[![Latest release](https://img.shields.io/github/v/release/vmorshc/tmux-ai-sessions?sort=semver)](https://github.com/vmorshc/tmux-ai-sessions/releases/latest)
+[![Go version](https://img.shields.io/github/go-mod/go-version/vmorshc/tmux-ai-sessions)](go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 `ccs` tracks your Claude Code agent sessions and the tmux pane each one runs in,
 lists them in a floating fzf picker, and jumps your tmux client straight to the
 session you choose.
 
-## Build
+## Install
+
+### Prebuilt macOS binary (recommended)
+
+Grab the latest build from the [Releases page](https://github.com/vmorshc/tmux-ai-sessions/releases/latest)
+and pick the asset for your CPU:
+
+| Mac | Asset |
+|---|---|
+| Apple Silicon (M-series) | `ccs-darwin-arm64` |
+| Intel | `ccs-darwin-amd64` |
+
+Install with `curl` — unlike a browser download, `curl` does **not** set the macOS
+quarantine flag, so Gatekeeper won't block the unsigned binary:
+
+```sh
+# Apple Silicon (for Intel, swap arm64 → amd64):
+curl -fL https://github.com/vmorshc/tmux-ai-sessions/releases/latest/download/ccs-darwin-arm64 -o ccs
+chmod +x ccs
+install -m 0755 ccs ~/.local/bin/ccs   # ensure ~/.local/bin is on $PATH
+ccs version
+```
+
+Optionally verify the checksum (each binary ships a matching `.sha256`):
+
+```sh
+curl -fL https://github.com/vmorshc/tmux-ai-sessions/releases/latest/download/ccs-darwin-arm64.sha256 -o ccs.sha256
+shasum -a 256 -c ccs.sha256   # run in the directory holding the downloaded binary
+```
+
+> Downloaded with a browser instead? Clear the quarantine flag with
+> `xattr -d com.apple.quarantine ccs` (the binary is unsigned).
+
+### Build from source
 
 `ccs` uses DuckDB via CGO, so a C toolchain is required (Xcode CLT on macOS,
 `build-essential` on Linux). CGO must be on (it is by default).
 
 ```sh
-CGO_ENABLED=1 go build -o ccs .
-# put it on your PATH, e.g.:
-install -m 0755 ccs ~/.local/bin/ccs   # ensure ~/.local/bin is on $PATH
+make build                              # or: CGO_ENABLED=1 go build -o ccs .
+install -m 0755 ccs ~/.local/bin/ccs    # ensure ~/.local/bin is on $PATH
 ```
 
 > The first build links the bundled DuckDB static library and can take ~1 minute;
@@ -145,3 +181,23 @@ Sessions live in a single DuckDB file at `~/.local/share/ccs/sessions.db`
 The picker uses fzf `become(...)` (fzf ≥ 0.38.0). On a very old fzf you would need
 to swap the `enter:become(...)` bind for an `--accept-nth=6` + `ccs jump` wrapper;
 modern fzf (≥ 0.60) needs no changes.
+
+## Releasing
+
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml).
+Tag a commit and push the tag — CI builds native macOS binaries (arm64 on
+`macos-15`, amd64 on `macos-15-intel`), stamps the tag into `ccs version`, and
+attaches the binaries plus `.sha256` checksums to a GitHub Release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+You can also run it from the **Actions** tab (workflow_dispatch) against an existing
+tag. CGO blocks cross-compiling, so each architecture is built on a native runner; if
+GitHub retires the Intel macOS runner (expected ~2027), drop the `amd64` matrix leg.
+
+## License
+
+[MIT](LICENSE) © viktormorshc
