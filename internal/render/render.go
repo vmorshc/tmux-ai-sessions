@@ -158,6 +158,29 @@ func WaitingBadge(n int) string {
 	return fmt.Sprintf("#[fg=black,bg=yellow,bold] %s %d waiting #[default]", glyphWaiting, n)
 }
 
+// IdleBadge returns the tmux status fragment for n idle sessions, or "" when
+// n <= 0. Same block style as the waiting badge but green — idle is "agent
+// finished, your turn". Uses the idle glyph (nf-md-pause), matching the picker.
+func IdleBadge(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("#[fg=black,bg=green,bold] %s %d idle #[default]", glyphIdle, n)
+}
+
+// StatusBadges joins non-empty status fragments with a single space, in the order
+// given (waiting before idle). Returns "" when every fragment is empty, so the
+// status line collapses to nothing when there's neither.
+func StatusBadges(fragments ...string) string {
+	out := make([]string, 0, len(fragments))
+	for _, f := range fragments {
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // JSON marshals sessions as the documented array contract.
 func JSON(sessions []session.Session) ([]byte, error) {
 	if sessions == nil {

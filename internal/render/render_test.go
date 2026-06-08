@@ -167,3 +167,34 @@ func TestWaitingBadgeNonZero(t *testing.T) {
 		t.Fatalf("WaitingBadge(3) = %q, want the bell glyph and '3 waiting'", got)
 	}
 }
+
+func TestIdleBadgeZeroIsEmpty(t *testing.T) {
+	if got := IdleBadge(0); got != "" {
+		t.Errorf("IdleBadge(0) = %q, want empty", got)
+	}
+	if got := IdleBadge(-1); got != "" {
+		t.Errorf("IdleBadge(-1) = %q, want empty", got)
+	}
+}
+
+func TestIdleBadgeNonZero(t *testing.T) {
+	got := IdleBadge(2)
+	if !strings.Contains(got, "2 idle") || !strings.Contains(got, glyphIdle) {
+		t.Fatalf("IdleBadge(2) = %q, want the pause glyph and '2 idle'", got)
+	}
+	if !strings.Contains(got, "bg=green") {
+		t.Fatalf("IdleBadge(2) = %q, want a green background block", got)
+	}
+}
+
+func TestStatusBadges(t *testing.T) {
+	if got := StatusBadges("", ""); got != "" {
+		t.Errorf("StatusBadges(empties) = %q, want empty", got)
+	}
+	if got := StatusBadges("", "X"); got != "X" {
+		t.Errorf(`StatusBadges("","X") = %q, want "X"`, got)
+	}
+	if got := StatusBadges("A", "B"); got != "A B" {
+		t.Errorf(`StatusBadges("A","B") = %q, want "A B"`, got)
+	}
+}
