@@ -139,7 +139,7 @@ func Show(id string, w io.Writer) error {
 	defer st.Close()
 	s, err := st.Get(context.Background(), id)
 	if errors.Is(err, sql.ErrNoRows) {
-		// The row was removed (e.g. ctrl-x in the picker re-fires the preview).
+		// The row was removed (e.g. ctrl-d in the picker re-fires the preview).
 		fmt.Fprintln(w, "(session no longer tracked)")
 		return nil
 	}
