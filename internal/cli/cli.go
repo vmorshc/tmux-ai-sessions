@@ -183,8 +183,9 @@ func pickScript(self string) string {
 		`%[1]s list --format fzf | fzf `+
 			`--delimiter='\t' --with-nth=1,2,3,4,5 --nth=2,3,4 --ansi `+
 			`--layout=reverse --no-sort --prompt='ccs> ' `+
-			`--preview '%[1]s show {7}' --preview-window='up,65%%,border-bottom,wrap' `+
-			`--bind 'ctrl-x:execute-silent(%[1]s rm {7})+reload(%[1]s list --format fzf)' `+
+			`--preview '%[1]s show {7}' --preview-window='up,65%%,border-bottom' `+
+			`--bind 'resize:refresh-preview' `+
+			`--bind 'ctrl-d:execute-silent(%[1]s rm {7})+reload(%[1]s list --format fzf)' `+
 			`--bind 'ctrl-r:reload(%[1]s list --format fzf)' `+
 			`--bind 'enter:become(%[1]s jump {6})'`,
 		self)

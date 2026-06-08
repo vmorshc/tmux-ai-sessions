@@ -178,14 +178,26 @@ func TestPickScriptLayout(t *testing.T) {
 	if strings.Contains(s, "--header") {
 		t.Errorf("pickScript still emits --header: %q", s)
 	}
-	if !strings.Contains(s, "up,65%,border-bottom,wrap") {
+	if !strings.Contains(s, "up,65%,border-bottom") {
 		t.Errorf("pickScript missing preview-on-top window: %q", s)
+	}
+	if strings.Contains(s, ",wrap") {
+		t.Errorf("pickScript should not wrap the preview: %q", s)
+	}
+	if !strings.Contains(s, "resize:refresh-preview") {
+		t.Errorf("pickScript missing resize:refresh-preview bind: %q", s)
 	}
 	if !strings.Contains(s, "--layout=reverse") {
 		t.Errorf("pickScript missing --layout=reverse: %q", s)
 	}
 	if !strings.Contains(s, "--preview 'ccs show {7}'") {
 		t.Errorf("pickScript missing preview command: %q", s)
+	}
+	if !strings.Contains(s, "ctrl-d:execute-silent(ccs rm {7})") {
+		t.Errorf("pickScript missing ctrl-d remove bind: %q", s)
+	}
+	if strings.Contains(s, "ctrl-x") {
+		t.Errorf("pickScript should no longer bind ctrl-x: %q", s)
 	}
 	if !strings.Contains(s, "become(ccs jump {6})") {
 		t.Errorf("pickScript missing enter/jump bind: %q", s)
