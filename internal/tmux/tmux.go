@@ -93,13 +93,11 @@ func Jump(paneID string) error {
 	return runForeground("attach-session", "-t", paneID)
 }
 
-// Capture returns the recent content of paneID (last `lines` rows if > 0).
-func Capture(paneID string, lines int) (string, error) {
-	args := []string{"capture-pane", "-p", "-e", "-t", paneID}
-	if lines > 0 {
-		args = append(args, "-S", fmt.Sprintf("-%d", lines))
-	}
-	out, err := run(args...)
+// CaptureVisible returns the currently visible content of paneID with color escapes
+// (-e), from the live screen only (no scrollback, so nothing to scroll). Trailing
+// blank rows are included verbatim; the caller trims and tails them.
+func CaptureVisible(paneID string) (string, error) {
+	out, err := run("capture-pane", "-p", "-e", "-t", paneID)
 	return string(out), err
 }
 

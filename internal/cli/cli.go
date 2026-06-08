@@ -149,8 +149,8 @@ func Show(id string, w io.Writer) error {
 	fmt.Fprintf(w, "%s\n%s\nstatus: %s    age: %s\n\n",
 		s.Name, s.Cwd, s.Status, render.RelTime(time.Now(), s.UpdatedAt))
 	if s.InTmux && tmux.PaneAlive(s.TmuxPaneID) {
-		if out, err := tmux.Capture(s.TmuxPaneID, 200); err == nil {
-			fmt.Fprint(w, out)
+		if out, err := tmux.CaptureVisible(s.TmuxPaneID); err == nil {
+			fmt.Fprint(w, lastLines(out, previewBody()))
 			return nil
 		}
 	}

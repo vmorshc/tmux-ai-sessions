@@ -93,18 +93,18 @@ func TestJumpFailsWhenPaneDead(t *testing.T) {
 	}
 }
 
-func TestCaptureBuildsArgs(t *testing.T) {
+func TestCaptureVisibleBuildsArgs(t *testing.T) {
 	restore, calls := fakeRun(map[string]string{"capture-pane": "hello\nworld\n"})
 	defer restore()
 
-	out, err := Capture("%3", 50)
+	out, err := CaptureVisible("%3")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out != "hello\nworld\n" {
-		t.Fatalf("Capture output = %q", out)
+		t.Fatalf("CaptureVisible output = %q", out)
 	}
-	want := []string{"capture-pane", "-p", "-e", "-t", "%3", "-S", "-50"}
+	want := []string{"capture-pane", "-p", "-e", "-t", "%3"}
 	if !reflect.DeepEqual((*calls)[0], want) {
 		t.Fatalf("capture args = %v, want %v", (*calls)[0], want)
 	}
