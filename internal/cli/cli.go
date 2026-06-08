@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 
 	"ccs/internal/paths"
@@ -79,6 +81,42 @@ func Jump(target string) error {
 		return fmt.Errorf("usage: ccs jump <%%paneid>")
 	}
 	return tmux.Jump(target)
+}
+
+const (
+	previewHeaderLines = 4  // Show prints: name, cwd, status/age, blank
+	previewDefaultBody = 20 // body lines when not run under fzf
+)
+
+// previewBody is how many capture lines the preview should show: the preview content
+// height (FZF_PREVIEW_LINES already excludes the border) minus the header, or a
+// 20-line default outside fzf. Always >= 1.
+func previewBody() int {
+	body := previewDefaultBody
+	if v, err := strconv.Atoi(os.Getenv("FZF_PREVIEW_LINES")); err == nil && v > 0 {
+		body = v - previewHeaderLines
+	}
+	if body < 1 {
+		body = 1
+	}
+	return body
+}
+
+// lastLines drops trailing blank/whitespace-only lines, then returns the last n
+// lines with a trailing newline. capture-pane emits the pane's bottom blank rows and
+// won't trim them, so we do. Returns "" when nothing is left.
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // Show renders a preview for one session (used by fzf --preview).

@@ -191,3 +191,33 @@ func TestPickScriptLayout(t *testing.T) {
 		t.Errorf("pickScript missing enter/jump bind: %q", s)
 	}
 }
+
+func TestLastLines(t *testing.T) {
+	// trailing blank/whitespace lines trimmed, last N kept
+	if got := lastLines("a\nb\nc\nd\n\n  \n", 2); got != "c\nd\n" {
+		t.Errorf("lastLines(_, 2) = %q, want \"c\\nd\\n\"", got)
+	}
+	// n larger than content returns all (after trimming)
+	if got := lastLines("a\nb\n", 10); got != "a\nb\n" {
+		t.Errorf("lastLines(_, 10) = %q, want \"a\\nb\\n\"", got)
+	}
+	// blank-only input -> empty
+	if got := lastLines("\n  \n\n", 5); got != "" {
+		t.Errorf("lastLines(blank) = %q, want empty", got)
+	}
+}
+
+func TestPreviewBody(t *testing.T) {
+	t.Setenv("FZF_PREVIEW_LINES", "30")
+	if got := previewBody(); got != 30-previewHeaderLines {
+		t.Errorf("previewBody() with 30 = %d, want %d", got, 30-previewHeaderLines)
+	}
+	t.Setenv("FZF_PREVIEW_LINES", "") // unset/empty -> default
+	if got := previewBody(); got != previewDefaultBody {
+		t.Errorf("previewBody() default = %d, want %d", got, previewDefaultBody)
+	}
+	t.Setenv("FZF_PREVIEW_LINES", "2") // smaller than header -> clamp to >=1
+	if got := previewBody(); got != 1 {
+		t.Errorf("previewBody() tiny = %d, want 1 (clamped)", got)
+	}
+}
