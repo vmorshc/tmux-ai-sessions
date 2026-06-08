@@ -310,6 +310,13 @@ set -g status-right '#(ccs-waiting) #[fg=cyan]%H:%M#[default] '
 
 ### Variations
 
+- **Idle (green) badge — what ccs ships.** Alongside the yellow `waiting` badge, ccs
+  emits a green `idle` badge (`#[fg=black,bg=green,bold]  N idle #[default]`, idle
+  glyph `U+F03E4`) for sessions whose agent finished its turn. Unlike `waiting` (aged
+  off after 30 min so a killed agent can't stick it on), **`idle` is never aged off** —
+  it's a resting state the user prunes by hand. Order in `status-right`: waiting first,
+  then idle; each hidden when its count is zero.
+
 - **Multi-status summary.** Show waiting *and* working at a glance. ✅ Verified:
 
   ```jq

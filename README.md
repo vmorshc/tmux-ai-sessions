@@ -118,20 +118,29 @@ Inside the picker:
 | Key | Action |
 |---|---|
 | `Enter` | jump the tmux client to the highlighted session's pane |
-| `Ctrl-x` | remove the highlighted session from the ccs registry (does **not** kill the pane/agent) |
+| `Ctrl-d` | remove the highlighted session from the ccs registry (does **not** kill the pane/agent) |
 | `Ctrl-r` | reload the list |
 | type | fuzzy-search (see below) |
 
-The preview (top pane, 65% height) shows the session's recent pane output, cwd, status, and age.
+The preview (top pane, 65% height) shows the session's last lines of pane output —
+sized to the preview height, long lines truncated, no scrolling — plus its cwd,
+status, and age.
+
+> `Ctrl-d` overrides fzf's default delete-char/eof binding; `Esc` / `Ctrl-c` still
+> close the picker.
 
 > **One tracked session per pane.** Starting a fresh Claude session in a pane that already had one evicts the previous occupant, so the list never stacks stale duplicates for a reused pane.
 
 ## 3. tmux status-bar badge
 
-`ccs status-bar` prints a bold-yellow badge with the count of sessions currently
-`waiting` for you (permission prompts, elicitations), or an empty line when none.
-Sessions that have been `waiting` longer than 30 minutes are aged off so the badge
-can't get stuck on a killed agent. Wire it into `~/.tmux.conf`:
+`ccs status-bar` prints two badges for your `~/.tmux.conf`: a **bold-yellow** badge
+with the count of sessions currently `waiting` for you (permission prompts,
+elicitations), and a **green** badge with the count of `idle` sessions (the agent
+finished its turn — your move). Each badge appears only when its count is non-zero;
+with neither, the line is empty. `waiting` rows older than 30 minutes are aged off so
+the badge can't stick on a killed agent; `idle` rows are **never** aged off (idle is
+a resting state — prune stale ones yourself with `Ctrl-d` in the picker or `ccs rm`).
+Wire it into `~/.tmux.conf`:
 
 ```tmux
 set -g status-interval 5
@@ -156,6 +165,9 @@ terminal font to a patched Nerd Font (e.g. "JetBrainsMono Nerd Font"). Legend:
 | waiting | 󰂞 | needs your attention (permission/idle prompt) | bold yellow |
 | ended | 󰈼 | session closed | grey |
 
+> The **Color** column is the *picker icon* color. In the **status bar**, the `idle`
+> badge is green (a positive "your turn" cue), not grey.
+
 Sessions not attached to a tmux pane show their status icon dimmed. If you don't
 have a Nerd Font, the glyphs will render as tofu boxes; everything else still works.
 Set `NO_COLOR=1` (or `ccs list --no-color`) to disable ANSI colors.
@@ -169,7 +181,7 @@ Typing in the picker fuzzy-matches across three columns:
 - **tmux session** (`session:window`, e.g. `work:1`)
 
 The pane id and ccs session id travel on each line but are hidden from display and
-search — they power Enter (jump) and Ctrl-x (remove).
+search — they power Enter (jump) and Ctrl-d (remove).
 
 ## Storage
 

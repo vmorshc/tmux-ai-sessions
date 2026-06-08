@@ -229,6 +229,31 @@ tmux switch-client -t %N
 
 ---
 
+### 2.3 Capture recent pane output (for the preview)
+
+The picker preview shows the **last N lines currently on the pane**. capture-pane's
+line frame: **line 0 = top of the visible pane; negative numbers go up into the
+scrollback history**; `-E` defaults to the bottom of the visible pane, `-S` to 0. With
+**no `-S`/`-E`, capture-pane captures the visible screen only** — exactly what we want
+(no scrollback, nothing to scroll).
+
+```sh
+tmux capture-pane -p -e -t %N      # visible screen, with color escapes
+```
+
+- `-p` writes to stdout (otherwise it fills a paste buffer); `-e` keeps color/attribute
+  escapes. **Do not** use `-N` (pads trailing spaces) or `-C` (escapes control bytes as
+  literal `\xxx`) — both wreck a colored preview.
+- capture-pane **emits the pane's bottom blank rows and does not strip whole trailing
+  blank lines** (only per-line trailing spaces, by default). Trim them yourself, then
+  keep the last N lines. There's no "N up from the bottom" flag — `-S`/`-E` are
+  absolute, so capturing the visible screen and tailing in code is the robust path (no
+  `pane_height` lookup, no resize race).
+
+ccs sizes N to the preview via `FZF_PREVIEW_LINES` (see [`fzf.md`](./fzf.md)), falling
+back to 20 lines outside fzf. (Earlier ccs captured `-S -200`, a long scrollable
+buffer — replaced by this fit-to-pane tail.)
+
 ## 3. Floating picker with `display-popup`
 
 ### 3.1 `display-popup` synopsis (tmux 3.6b, verbatim)

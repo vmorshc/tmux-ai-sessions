@@ -160,7 +160,7 @@ ccs list --format=fzf \
       --preview='ccs show {7}' \
       --preview-window='right,55%,border-left,wrap' \
       --bind='ctrl-r:reload(ccs list --format=fzf)' \
-      --bind='ctrl-x:execute-silent(ccs end {7})+reload(ccs list --format=fzf)' \
+      --bind='ctrl-d:execute-silent(ccs rm {7})+reload(ccs list --format=fzf)' \
       --bind='enter:become(ccs jump {6})'
 ```
 
@@ -175,6 +175,29 @@ tmux select-pane   -t <session>:<window>.<pane>
 A `%paneid` (unique pane id, e.g. `%37`) is the most robust single token for the hidden target because `tmux` resolves it without needing session/window context: `tmux switch-client` + `tmux select-window -t %37` + `tmux select-pane -t %37`. Store `%paneid` in field 6.
 
 ---
+
+### Sizing a preview to the pane (`FZF_PREVIEW_LINES`)
+
+When fzf runs a `--preview` command it exports the preview pane's size as
+**`FZF_PREVIEW_LINES`** and **`FZF_PREVIEW_COLUMNS`** (since fzf **0.18.0**). These
+count the content area *inside* the preview — they **exclude** any border drawn by
+`--preview-window border-bottom`/`border-left`. So a command can size its output to
+fit exactly: `body = FZF_PREVIEW_LINES - <header lines>`. (`FZF_LINES`/`FZF_COLUMNS`
+describe the whole finder, not the preview; `LINES`/`COLUMNS` are set too but may be
+reset by the shell — prefer the `FZF_PREVIEW_*` ones.)
+
+> **fzf does not re-run the preview on resize** by default — only on selection/focus
+> change. To re-fit after a popup/terminal resize, bind the `resize` event:
+> `--bind 'resize:refresh-preview'`. ccs uses this so `ccs show` recomputes its tail
+> at the new `FZF_PREVIEW_LINES`.
+
+### Default key bindings worth knowing
+
+`ctrl-x` has **no** default binding in core fzf. `ctrl-d` defaults to `delete-char/eof`
+(and aborts fzf when the query is empty). A plain `--bind 'ctrl-d:…'` **fully
+replaces** the default (no leftover EOF): `KEY:ACTION` replaces, `KEY:+ACTION`
+appends. `esc`/`ctrl-c`/`ctrl-g`/`ctrl-q` stay bound to `abort`. ccs binds `ctrl-d`
+to remove a session, so its default delete-char/eof is gone in the picker.
 
 ## 4. Recommended field layout for ccs
 
