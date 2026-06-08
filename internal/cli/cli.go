@@ -198,16 +198,22 @@ func StatusBar(w io.Writer) error {
 	return nil
 }
 
-// statusBar is the testable core: count session.Waiting within the freshness window.
-// The window is mandatory — a killed agent (no SessionEnd) whose pane is never reused,
-// or any non-tmux waiting row, would otherwise be counted forever.
+// statusBar is the testable core. It counts waiting sessions within the freshness
+// window (a killed agent with no SessionEnd would otherwise raise the alert forever)
+// and idle sessions with NO window (idle is a resting state the user prunes by hand).
+// Output: the waiting badge then the idle badge, joined; an empty line when neither.
 func statusBar(w io.Writer, sessions []session.Session, now time.Time) {
-	n := 0
+	waiting, idle := 0, 0
 	cutoff := now.Add(-waitingStale)
 	for _, s := range sessions {
-		if s.Status == session.Waiting && s.UpdatedAt.After(cutoff) {
-			n++
+		switch s.Status {
+		case session.Waiting:
+			if s.UpdatedAt.After(cutoff) {
+				waiting++
+			}
+		case session.Idle:
+			idle++ // no aging by design — stale idle rows are pruned manually
 		}
 	}
-	fmt.Fprintln(w, render.WaitingBadge(n))
+	fmt.Fprintln(w, render.StatusBadges(render.WaitingBadge(waiting), render.IdleBadge(idle)))
 }

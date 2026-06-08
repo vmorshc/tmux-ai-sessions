@@ -123,9 +123,42 @@ func TestStatusBarCountsFreshWaiting(t *testing.T) {
 func TestStatusBarZeroIsEmptyLine(t *testing.T) {
 	now := time.Now()
 	var buf bytes.Buffer
-	statusBar(&buf, []session.Session{{SessionID: "x", Status: session.Idle, UpdatedAt: now}}, now)
+	statusBar(&buf, []session.Session{{SessionID: "x", Status: session.Working, UpdatedAt: now}}, now)
 	if strings.TrimSpace(buf.String()) != "" {
-		t.Fatalf("statusBar with no waiting = %q, want empty", buf.String())
+		t.Fatalf("statusBar with nothing to show = %q, want empty", buf.String())
+	}
+}
+
+func TestStatusBarCountsIdleNoAging(t *testing.T) {
+	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
+	sessions := []session.Session{
+		{SessionID: "a", Status: session.Idle, UpdatedAt: now.Add(-1 * time.Minute)},
+		{SessionID: "b", Status: session.Idle, UpdatedAt: now.Add(-5 * time.Hour)}, // old, still counted
+		{SessionID: "c", Status: session.Working, UpdatedAt: now},                  // not idle
+	}
+	var buf bytes.Buffer
+	statusBar(&buf, sessions, now)
+	if out := buf.String(); !strings.Contains(out, "2 idle") {
+		t.Fatalf("statusBar = %q, want '2 idle' (idle never ages off)", out)
+	}
+}
+
+func TestStatusBarCombinedWaitingAndIdle(t *testing.T) {
+	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
+	sessions := []session.Session{
+		{SessionID: "w", Status: session.Waiting, UpdatedAt: now.Add(-1 * time.Minute)},
+		{SessionID: "i", Status: session.Idle, UpdatedAt: now.Add(-1 * time.Minute)},
+	}
+	var buf bytes.Buffer
+	statusBar(&buf, sessions, now)
+	out := buf.String()
+	wi := strings.Index(out, "1 waiting")
+	ii := strings.Index(out, "1 idle")
+	if wi < 0 || ii < 0 {
+		t.Fatalf("statusBar = %q, want both '1 waiting' and '1 idle'", out)
+	}
+	if wi > ii {
+		t.Fatalf("statusBar = %q, want waiting before idle", out)
 	}
 }
 
