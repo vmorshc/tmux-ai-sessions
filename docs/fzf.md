@@ -132,7 +132,7 @@ Tab-delimited is fine because tabs are rare in session names and paths. But if a
   --preview='ccs show {7}' --preview-window='right,55%,border-left'
   ```
   ```sh
-  --preview='ccs show {7}' --preview-window='up,65%,border-bottom,wrap' --layout=reverse
+  --preview='ccs show {7}' --preview-window='up,65%,border-bottom' --layout=reverse
   ```
   > With `--preview-window='up,…'` + `--layout=reverse` the panes render **preview / `ccs>` prompt / list** top-to-bottom. `border-bottom` draws the separator under the preview (`border-line` is the idiomatic synonym if the preview ever moves back to the side). This is the layout `ccs pick` ships.
 
@@ -158,7 +158,7 @@ ccs list --format=fzf \
       --prompt='ccs> ' \
       --header='  ●  SESSION              PATH                      BRANCH     AGE' \
       --preview='ccs show {7}' \
-      --preview-window='right,55%,border-left,wrap' \
+      --preview-window='right,55%,border-left' \
       --bind='ctrl-r:reload(ccs list --format=fzf)' \
       --bind='ctrl-d:execute-silent(ccs rm {7})+reload(ccs list --format=fzf)' \
       --bind='enter:become(ccs jump {6})'
