@@ -50,16 +50,32 @@ func TestRelTimeBuckets(t *testing.T) {
 	}
 }
 
-func TestIconColoredActive(t *testing.T) {
-	got := Icon("active", true, true)
-	want := "\x1b[32m\U000F040A \x1b[0m"
+func TestIconColoredIdleIsGreen(t *testing.T) {
+	got := Icon("idle", true, true)
+	want := ansiGreen + glyphIdle + " " + ansiReset
 	if got != want {
-		t.Fatalf("Icon active = %q, want %q", got, want)
+		t.Fatalf("Icon idle = %q, want green %q", got, want)
+	}
+}
+
+func TestIconColoredWorkingIsYellow(t *testing.T) {
+	got := Icon("working", true, true)
+	want := ansiYellow + glyphWorking + " " + ansiReset
+	if got != want {
+		t.Fatalf("Icon working = %q, want yellow %q", got, want)
+	}
+}
+
+func TestIconColoredWaitingIsBoldYellow(t *testing.T) {
+	got := Icon("waiting", true, true)
+	want := ansiBoldYellow + glyphWaiting + " " + ansiReset
+	if got != want {
+		t.Fatalf("Icon waiting = %q, want bold-yellow %q", got, want)
 	}
 }
 
 func TestIconNonTmuxIsDimmed(t *testing.T) {
-	got := Icon("active", false, true) // not in tmux -> dim grey
+	got := Icon("idle", false, true) // not in tmux -> dim grey
 	if !strings.HasPrefix(got, "\x1b[90m") {
 		t.Fatalf("non-tmux icon = %q, want dim-grey prefix", got)
 	}
@@ -108,7 +124,7 @@ func TestFZFLineFields(t *testing.T) {
 
 func TestFZFLineNonTmuxLabel(t *testing.T) {
 	now := time.Now()
-	s := session.Session{SessionID: "x", Status: "ended", InTmux: false, UpdatedAt: now}
+	s := session.Session{SessionID: "x", Status: "idle", InTmux: false, UpdatedAt: now}
 	fields := strings.Split(FZFLine(s, now, false), "\t")
 	if strings.TrimSpace(fields[3]) != "-" {
 		t.Fatalf("non-tmux field 4 = %q, want -", fields[3])

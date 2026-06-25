@@ -127,3 +127,72 @@ func TestRunTruncatesNameTo80Runes(t *testing.T) {
 		t.Fatalf("name length = %d runes, want 80", n)
 	}
 }
+
+func TestRunEndedRemovesSession(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	path := openSeededDB(t)
+	now := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+
+	if err := run("working", strings.NewReader(`{"session_id":"s1","prompt":"hi"}`), path, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("ended", strings.NewReader(`{"session_id":"s1"}`), path, now); err != nil {
+		t.Fatalf("run(ended) error: %v", err)
+	}
+
+	st, _ := store.OpenReadOnly(path)
+	defer st.Close()
+	got, _ := st.List(context.Background())
+	if len(got) != 0 {
+		t.Fatalf("after ended, List = %d rows, want 0 (session deleted)", len(got))
+	}
+}
+
+func TestRunRecordsAgentFromPayload(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	path := openSeededDB(t)
+	now := time.Date(2026, 6, 14, 10, 5, 0, 0, time.UTC)
+	in := strings.NewReader(`{"session_id":"pi1","agent":"pi","cwd":"/tmp/pi","prompt":"track pi"}`)
+
+	if err := run("working", in, path, now); err != nil {
+		t.Fatalf("run() error: %v", err)
+	}
+
+	st, _ := store.OpenReadOnly(path)
+	defer st.Close()
+	got, err := st.Get(context.Background(), "pi1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Agent != "pi" {
+		t.Fatalf("agent = %q, want pi", got.Agent)
+	}
+	if got.Status != "working" || got.Name != "track pi" || got.Cwd != "/tmp/pi" {
+		t.Fatalf("unexpected stored session: %+v", got)
+	}
+}
+
+func TestRunEndedOnAbsentSessionIsNoOp(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	path := openSeededDB(t)
+	now := time.Now().UTC()
+
+	// A real session that must survive an unrelated SessionEnd.
+	if err := run("working", strings.NewReader(`{"session_id":"survivor","prompt":"hi"}`), path, now); err != nil {
+		t.Fatal(err)
+	}
+	// Ending a session that was never tracked must be a clean no-op.
+	if err := run("ended", strings.NewReader(`{"session_id":"ghost"}`), path, now); err != nil {
+		t.Fatalf("run(ended) on absent session errored: %v", err)
+	}
+
+	st, _ := store.OpenReadOnly(path)
+	defer st.Close()
+	got, _ := st.List(context.Background())
+	if len(got) != 1 || got[0].SessionID != "survivor" {
+		t.Fatalf("List has %d rows, want exactly [survivor] (ghost removal must not touch other rows)", len(got))
+	}
+}

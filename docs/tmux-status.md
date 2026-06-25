@@ -191,7 +191,7 @@ Two levers:
 ## 4. The ccs "sessions waiting" indicator
 
 **Data source.** `ccs list --format json` emits an array of session objects; each has a
-`status` of `active | working | idle | waiting | ended` (see
+`status` of `working | idle | waiting` (see
 [`claude-code-hooks.md`](./claude-code-hooks.md) for the mapping). The indicator counts
 `status == "waiting"`. ✅ (Verified the JSON contract and the count pipeline against live
 data.)
@@ -262,8 +262,8 @@ set -g status-right '#(ccs status-bar) #[fg=cyan]%H:%M#[default] '
 > Keep it fast and quiet: read-only DuckDB open (`?access_mode=READ_ONLY`, see
 > [`duckdb.md`](./duckdb.md)), print exactly one line, and **never** error out — a broken
 > `#()` just shows stale/blank, but you don't want log spam every few seconds.
-> Optionally ignore `ended` and very old `updated_at` rows so a stale "waiting" can't
-> get stuck on the bar.
+> `ccs` does no aging — every `waiting`/`idle` row counts until the session is removed
+> (`SessionEnd`) or pruned by hand.
 
 ### Option B — no rebuild: a `jq` one-liner / wrapper script
 
@@ -312,9 +312,9 @@ set -g status-right '#(ccs-waiting) #[fg=cyan]%H:%M#[default] '
 
 - **Idle (green) badge — what ccs ships.** Alongside the yellow `waiting` badge, ccs
   emits a green `idle` badge (`#[fg=black,bg=green,bold]  N idle #[default]`, idle
-  glyph `U+F03E4`) for sessions whose agent finished its turn. Unlike `waiting` (aged
-  off after 30 min so a killed agent can't stick it on), **`idle` is never aged off** —
-  it's a resting state the user prunes by hand. Order in `status-right`: waiting first,
+  glyph `U+F03E4`) for sessions whose agent finished its turn. Neither `waiting` nor
+  `idle` is aged off — both count until the session is removed on `SessionEnd` or
+  pruned by hand. Order in `status-right`: waiting first,
   then idle; each hidden when its count is zero.
 
 - **Multi-status summary.** Show waiting *and* working at a glance. ✅ Verified:
@@ -365,7 +365,7 @@ set -g status-right '#(ccs-waiting) #[fg=cyan]%H:%M#[default] '
 - [ ] Document the `.tmux.conf` lines (raise `status-right-length`, set
       `status-interval`, add `#(ccs status-bar)`), plus the `jq` fallback (Option B) for
       users who don't rebuild — add a short section to [`readme.md`](./readme.md).
-- [ ] Optionally ignore `ended`/stale rows in the count so the badge can't get stuck.
+- [x] No aging: `SessionEnd` removes finished sessions; the count includes all `waiting`/`idle` rows.
 
 ---
 

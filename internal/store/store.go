@@ -118,10 +118,10 @@ func scanSession(sc rowScanner) (session.Session, error) {
 	return s, err
 }
 
-// List returns all sessions, newest-started first.
+// List returns all sessions: waiting first, then most-recently-updated.
 func (s *Store) List(ctx context.Context) ([]session.Session, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+selectCols+`
-		FROM sessions ORDER BY COALESCE(started_at, updated_at) DESC`)
+		FROM sessions ORDER BY (status = ?) DESC, updated_at DESC`, string(session.Waiting))
 	if err != nil {
 		return nil, err
 	}
@@ -218,4 +218,16 @@ func (s *Store) Get(ctx context.Context, id string) (session.Session, error) {
 func (s *Store) Remove(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE session_id = ?`, id)
 	return err
+}
+
+// StatusCounts returns how many sessions are waiting and idle — the only two
+// numbers the status bar needs (no full-row scan like List()).
+func (s *Store) StatusCounts(ctx context.Context) (waiting, idle int, err error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE status = ?),
+			COUNT(*) FILTER (WHERE status = ?)
+		FROM sessions`, string(session.Waiting), string(session.Idle))
+	err = row.Scan(&waiting, &idle)
+	return
 }

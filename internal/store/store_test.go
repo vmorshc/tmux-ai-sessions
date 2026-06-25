@@ -38,7 +38,7 @@ func sampleSession(id string, started time.Time) session.Session {
 		SessionID:       id,
 		Agent:           "claude-code",
 		Name:            "demo " + id,
-		Status:          "active",
+		Status:          "working",
 		Cwd:             "/tmp/proj",
 		TmuxSessionName: "work",
 		TmuxWindowIndex: "1",
@@ -60,7 +60,7 @@ func TestUpsertInsertThenUpdatePreservesStartedAt(t *testing.T) {
 	t0 := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 	t1 := t0.Add(2 * time.Minute)
 
-	first := sampleSession("s1", t0) // status active, name "demo s1"
+	first := sampleSession("s1", t0) // status working, name "demo s1"
 	if err := st.Upsert(ctx, first); err != nil {
 		t.Fatal(err)
 	}
@@ -140,22 +140,33 @@ func TestUpsertDoesNotDowngradeTmux(t *testing.T) {
 	}
 }
 
-func TestListOrdersNewestStartedFirst(t *testing.T) {
+func TestListOrdersWaitingFirstThenRecent(t *testing.T) {
 	st, _ := Open(tempDBPath(t))
 	defer st.Close()
 	ctx := context.Background()
 	t0 := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 
-	old := sampleSession("old", t0)
-	old.TmuxPaneID = "%1"
-	newer := sampleSession("new", t0.Add(time.Hour))
-	newer.TmuxPaneID = "%2" // distinct pane so eviction doesn't delete "old"
-	st.Upsert(ctx, old)
-	st.Upsert(ctx, newer)
+	// waitingOld has the OLDEST timestamp but is waiting -> must be pinned first.
+	waitingOld := sampleSession("waiting-old", t0)
+	waitingOld.Status = "waiting"
+	waitingOld.TmuxPaneID = "%1"
+	// idleMid: middle timestamp.
+	idleMid := sampleSession("idle-mid", t0.Add(time.Hour))
+	idleMid.Status = "idle"
+	idleMid.TmuxPaneID = "%3"
+	// workNew: newest timestamp, not waiting.
+	workNew := sampleSession("work-new", t0.Add(2*time.Hour))
+	workNew.Status = "working"
+	workNew.TmuxPaneID = "%2"
+
+	st.Upsert(ctx, waitingOld)
+	st.Upsert(ctx, idleMid)
+	st.Upsert(ctx, workNew)
 
 	got, _ := st.List(ctx)
-	if len(got) != 2 || got[0].SessionID != "new" || got[1].SessionID != "old" {
-		t.Fatalf("List order = %v, want [new old]", ids(got))
+	want := []string{"waiting-old", "work-new", "idle-mid"}
+	if len(got) != 3 || got[0].SessionID != want[0] || got[1].SessionID != want[1] || got[2].SessionID != want[2] {
+		t.Fatalf("List order = %v, want %v", ids(got), want)
 	}
 }
 
@@ -315,5 +326,40 @@ func TestUpsertSamePaneSameSessionIsNoOp(t *testing.T) {
 	}
 	if got[0].Status != "idle" {
 		t.Errorf("status = %q, want idle (re-fire still updates the row)", got[0].Status)
+	}
+}
+
+func TestStatusCounts(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	ctx := context.Background()
+	t0 := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+
+	mk := func(id, status, pane string) session.Session {
+		s := sampleSession(id, t0)
+		s.Status = session.Status(status)
+		s.TmuxPaneID = pane
+		return s
+	}
+	st.Upsert(ctx, mk("w1", "waiting", "%1"))
+	st.Upsert(ctx, mk("w2", "waiting", "%2"))
+	st.Upsert(ctx, mk("i1", "idle", "%3"))
+	st.Upsert(ctx, mk("k1", "working", "%4"))
+
+	waiting, idle, err := st.StatusCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 2 || idle != 1 {
+		t.Fatalf("StatusCounts = (%d waiting, %d idle), want (2, 1)", waiting, idle)
+	}
+}
+
+func TestStatusCountsEmpty(t *testing.T) {
+	st, _ := Open(tempDBPath(t))
+	defer st.Close()
+	w, i, err := st.StatusCounts(context.Background())
+	if err != nil || w != 0 || i != 0 {
+		t.Fatalf("StatusCounts(empty) = (%d, %d, %v), want (0, 0, nil)", w, i, err)
 	}
 }

@@ -35,10 +35,12 @@ type Session struct {
 }
 
 // Payload holds the documented hook stdin fields ccs reads. Agent-neutral; absent
-// fields stay zero. NotificationType is read so the hook adapter can refine an
-// idle_prompt waiting event to idle (see hook.run).
+// fields stay zero. Agent defaults to claude-code when omitted for backward
+// compatibility with existing Claude Code hook configs. NotificationType is read
+// so the hook adapter can refine an idle_prompt waiting event to idle (see hook.run).
 type Payload struct {
 	SessionID        string `json:"session_id"`
+	Agent            string `json:"agent"`
 	TranscriptPath   string `json:"transcript_path"`
 	Cwd              string `json:"cwd"`
 	Source           string `json:"source"`
@@ -59,6 +61,13 @@ func truncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+func agentCandidate(p Payload) string {
+	if p.Agent != "" {
+		return p.Agent
+	}
+	return "claude-code"
+}
+
 // nameCandidate is field-first: prompt beats session_title; one-lined, <=80 runes.
 func nameCandidate(p Payload) string {
 	raw := p.Prompt
@@ -69,12 +78,13 @@ func nameCandidate(p Payload) string {
 }
 
 // Build assembles a Session from a resolved status, payload, and optional tmux
-// location. loc == nil -> non-tmux (InTmux=false, tmux_* empty). agent is the
-// constant "claude-code" (sticky on first insert in the store).
+// location. loc == nil -> non-tmux (InTmux=false, tmux_* empty). agent comes from
+// the payload, defaulting to "claude-code" when omitted (sticky on first insert in
+// the store).
 func Build(status Status, p Payload, loc *tmux.Loc, now time.Time) Session {
 	s := Session{
 		SessionID:        p.SessionID,
-		Agent:            "claude-code",
+		Agent:            agentCandidate(p),
 		Name:             nameCandidate(p),
 		Status:           status,
 		Cwd:              p.Cwd,

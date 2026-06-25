@@ -4,9 +4,10 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/vmorshc/tmux-ai-sessions)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`ccs` tracks your Claude Code agent sessions and the tmux pane each one runs in,
+`ccs` tracks AI-agent coding sessions and the tmux pane each one runs in,
 lists them in a floating fzf picker, and jumps your tmux client straight to the
-session you choose.
+session you choose. It supports Claude Code through hooks and Pi through a
+copyable extension.
 
 ## Install
 
@@ -54,7 +55,9 @@ install -m 0755 ccs ~/.local/bin/ccs    # ensure ~/.local/bin is on $PATH
 > The first build links the bundled DuckDB static library and can take ~1 minute;
 > later builds are cached. Do not cross-compile (Go disables CGO when cross-compiling).
 
-## 1. Configure Claude Code hooks
+## 1. Configure an agent event source
+
+### Claude Code hooks
 
 `ccs` records session lifecycle events from Claude Code hooks. Add this to
 `~/.claude/settings.json` (global) or a project's `.claude/settings.json`. The
@@ -63,9 +66,6 @@ exec form (`"command"` + `"args"`) avoids shell-profile output corrupting the ho
 ```json
 {
   "hooks": {
-    "SessionStart": [
-      { "matcher": "", "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "active"] } ] }
-    ],
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "ccs", "args": ["hook", "working"] } ] }
     ],
@@ -88,17 +88,42 @@ exec form (`"command"` + `"args"`) avoids shell-profile output corrupting the ho
 }
 ```
 
-> The hook argument **is the ccs status**, not the Claude Code event name — the event→status mapping lives entirely here in `settings.json` and is retunable without rebuilding `ccs`. `PostToolUse` and `ElicitationResult` both throw `working`, which **clears a `waiting` badge the instant** a permission is granted or an elicitation is answered (instead of waiting for the next `Stop`). A `waiting` `Notification` whose `notification_type` is `idle_prompt` ("Claude is idle, type your next prompt") is demoted to `idle` so it doesn't raise the badge. Because the mapping is authoritative and unchecked, a mis-wired status is recorded as-is — set `CCS_DEBUG=1` to log hook errors to stderr.
+> The hook argument **is the ccs status**, not the Claude Code event name — the event→status mapping lives entirely here in `settings.json` and is retunable without rebuilding `ccs`. `PostToolUse` and `ElicitationResult` both throw `working`, which **clears a `waiting` badge the instant** a permission is granted or an elicitation is answered (instead of waiting for the next `Stop`). A `waiting` `Notification` whose `notification_type` is `idle_prompt` ("Claude is idle, type your next prompt") is demoted to `idle` so it doesn't raise the badge. Because the mapping is authoritative and unchecked, a mis-wired status is recorded as-is — set `CCS_DEBUG=1` to log hook errors to stderr. The `SessionEnd` hook throws `ended`, which **removes** the session from the registry rather than recording a status — a finished session shouldn't linger.
 
 If `ccs` is not on the hook's PATH, use its absolute path as `"command"`.
 
 Test a hook manually (must print nothing and exit 0):
 
 ```sh
-echo '{"session_id":"t1","cwd":"'"$PWD"'","prompt":"hello"}' | ccs hook active
+echo '{"session_id":"t1","cwd":"'"$PWD"'","prompt":"hello"}' | ccs hook working
 echo $?   # -> 0
 ccs list --format json
 ```
+
+### Pi extension
+
+Pi support is a copyable TypeScript extension. It listens to Pi lifecycle events
+and calls the same `ccs hook` entrypoint used by Claude Code. Make sure `ccs` is
+on the `PATH` used to launch Pi, then copy the extension:
+
+```sh
+mkdir -p ~/.pi/agent/extensions
+cp pi/ccs.ts ~/.pi/agent/extensions/ccs.ts
+```
+
+Restart Pi or run `/reload`.
+
+For a one-off test without copying:
+
+```sh
+pi -e ./pi/ccs.ts
+```
+
+The extension records Pi sessions as `agent: "pi"`, marks them `working` when a
+prompt starts, `idle` when the turn ends, and removes them when Pi exits or
+switches sessions. A Pi `/reload` does not remove the session row.
+
+See [`docs/pi.md`](docs/pi.md) for the event mapping and smoke-test steps.
 
 ## 2. Configure the tmux floating picker
 
@@ -137,9 +162,10 @@ status, and age.
 with the count of sessions currently `waiting` for you (permission prompts,
 elicitations), and a **green** badge with the count of `idle` sessions (the agent
 finished its turn — your move). Each badge appears only when its count is non-zero;
-with neither, the line is empty. `waiting` rows older than 30 minutes are aged off so
-the badge can't stick on a killed agent; `idle` rows are **never** aged off (idle is
-a resting state — prune stale ones yourself with `Ctrl-d` in the picker or `ccs rm`).
+with neither, the line is empty. Both badges count **every** matching session
+regardless of age — `ccs` does no aging. A finished session is removed on
+`SessionEnd`; prune any that linger (a killed agent, a crash) yourself with
+`Ctrl-d` in the picker or `ccs rm`.
 Wire it into `~/.tmux.conf`:
 
 ```tmux
@@ -159,14 +185,13 @@ terminal font to a patched Nerd Font (e.g. "JetBrainsMono Nerd Font"). Legend:
 
 | Status | Icon | Meaning | Color |
 |---|---|---|---|
-| active | 󰐊 | session started/resumed, ready | green |
 | working | 󰓦 | processing your prompt | yellow |
-| idle | 󰏤 | turn finished, awaiting you | grey |
+| idle | 󰏤 | turn finished, awaiting you | green |
 | waiting | 󰂞 | needs your attention (permission/idle prompt) | bold yellow |
-| ended | 󰈼 | session closed | grey |
 
-> The **Color** column is the *picker icon* color. In the **status bar**, the `idle`
-> badge is green (a positive "your turn" cue), not grey.
+> The **Color** column is the *picker icon* color, and it matches the **status bar**
+> badge backgrounds: `idle` is green (a positive "your turn" cue) and `waiting` is
+> yellow in both places.
 
 Sessions not attached to a tmux pane show their status icon dimmed. If you don't
 have a Nerd Font, the glyphs will render as tofu boxes; everything else still works.
@@ -185,7 +210,7 @@ search — they power Enter (jump) and Ctrl-d (remove).
 
 ## Storage
 
-Sessions live in a single DuckDB file at `~/.local/share/ccs/sessions.db`
+Tracked agent sessions live in a single DuckDB file at `~/.local/share/ccs/sessions.db`
 (or `$XDG_DATA_HOME/ccs/sessions.db`). Delete it to reset all tracking.
 
 ## Older fzf

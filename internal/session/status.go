@@ -7,17 +7,15 @@ package session
 type Status string
 
 const (
-	Active  Status = "active"
 	Working Status = "working"
 	Idle    Status = "idle"
 	Waiting Status = "waiting"
-	Ended   Status = "ended"
 )
 
 // ParseStatus validates a thrown status string. Unknown -> ("", false) -> caller no-ops.
 func ParseStatus(s string) (Status, bool) {
 	switch Status(s) {
-	case Active, Working, Idle, Waiting, Ended:
+	case Working, Idle, Waiting:
 		return Status(s), true
 	}
 	return "", false

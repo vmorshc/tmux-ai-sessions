@@ -27,15 +27,15 @@ func TestBuildNonTmux(t *testing.T) {
 
 func TestBuildNamePrefersPromptThenTitle(t *testing.T) {
 	now := time.Now()
-	s := Build(Active, Payload{SessionID: "s", Prompt: "the prompt", SessionTitle: "the title"}, nil, now)
+	s := Build(Working, Payload{SessionID: "s", Prompt: "the prompt", SessionTitle: "the title"}, nil, now)
 	if s.Name != "the prompt" {
 		t.Errorf("name = %q, want 'the prompt' (prompt beats title)", s.Name)
 	}
-	s = Build(Active, Payload{SessionID: "s", SessionTitle: "the title"}, nil, now)
+	s = Build(Working, Payload{SessionID: "s", SessionTitle: "the title"}, nil, now)
 	if s.Name != "the title" {
 		t.Errorf("name = %q, want 'the title' (fallback to title)", s.Name)
 	}
-	s = Build(Active, Payload{SessionID: "s"}, nil, now)
+	s = Build(Working, Payload{SessionID: "s"}, nil, now)
 	if s.Name != "" {
 		t.Errorf("name = %q, want empty when neither present", s.Name)
 	}
@@ -61,8 +61,19 @@ func TestBuildWithTmuxLoc(t *testing.T) {
 		WindowID: "@1", WindowIndex: "1", WindowName: "claude",
 		PaneID: "%3", PaneIndex: "0", PanePath: "/tmp/p",
 	}
-	s := Build(Active, Payload{SessionID: "s"}, loc, time.Now())
+	s := Build(Working, Payload{SessionID: "s"}, loc, time.Now())
 	if !s.InTmux || s.TmuxPaneID != "%3" || s.TmuxSessionName != "work" || s.TmuxWindowIndex != "1" {
 		t.Errorf("tmux fields not mapped from loc: %+v", s)
+	}
+}
+
+func TestBuildUsesPayloadAgent(t *testing.T) {
+	now := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
+	s := Build(Working, Payload{SessionID: "pi-session", Agent: "pi", Cwd: "/tmp/p", Prompt: "build pi support"}, nil, now)
+	if s.Agent != "pi" {
+		t.Fatalf("agent = %q, want pi", s.Agent)
+	}
+	if s.SessionID != "pi-session" || s.Name != "build pi support" || s.Status != Working {
+		t.Fatalf("unexpected session fields: %+v", s)
 	}
 }

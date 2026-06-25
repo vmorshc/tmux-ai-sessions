@@ -14,6 +14,12 @@ import (
 	"ccs/internal/tmux"
 )
 
+// removeKeyword is the hook arg that deletes a session instead of recording a
+// status. It is the Claude-Code adapter mapping for SessionEnd (kept as "ended"
+// so existing settings.json needs no edit on that line) — a hook-boundary detail,
+// like the idle_prompt refinement below.
+const removeKeyword = "ended"
+
 // Run is the public hook entrypoint: it reads os.Stdin and uses the default DB path.
 func Run(statusArg string) error {
 	dbPath, err := paths.DBPath()
@@ -25,8 +31,9 @@ func Run(statusArg string) error {
 
 // run is the testable core: explicit status arg, stdin, db path, and clock.
 func run(statusArg string, stdin io.Reader, dbPath string, now time.Time) error {
+	remove := statusArg == removeKeyword
 	status, ok := session.ParseStatus(statusArg)
-	if !ok {
+	if !remove && !ok {
 		return nil // unknown status: silent no-op (still exit 0)
 	}
 	b, _ := io.ReadAll(stdin)
@@ -34,6 +41,20 @@ func run(statusArg string, stdin io.Reader, dbPath string, now time.Time) error 
 	_ = json.Unmarshal(b, &p) // tolerate partial/empty/garbage stdin
 	if p.SessionID == "" {
 		return nil // nothing to key on
+	}
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	if remove {
+		if err := st.Remove(context.Background(), p.SessionID); err != nil {
+			return err
+		}
+		tmux.RefreshStatus() // badge clears promptly
+		return nil
 	}
 
 	// CC-adapter refinement (the ONE Claude-specific literal, confined to the hook
@@ -51,11 +72,6 @@ func run(statusArg string, stdin io.Reader, dbPath string, now time.Time) error 
 	}
 
 	s := session.Build(status, p, loc, now)
-	st, err := store.Open(dbPath)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
 	if err := st.Upsert(context.Background(), s); err != nil {
 		return err
 	}

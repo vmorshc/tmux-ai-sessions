@@ -16,7 +16,7 @@ It works in three modes:
 
 ## Goals
 
-- Capture agent session lifecycle (started / working / idle / waiting / ended) + tmux target.
+- Capture agent session lifecycle (working / idle / waiting; removed on session end) + tmux target.
 - List sessions for `ccs | fzf`, or JSON for scripting.
 - Jump the current tmux client into a selected session's session/window/pane.
 - **Stay agent-agnostic** — Claude Code today, other AI agents later. Keep an `agent`
@@ -64,8 +64,10 @@ go mod tidy                       # sync deps (use the toolchain, never hand-edi
   keep stdout silent (stdout from `SessionStart`/`UserPromptSubmit` is injected into the
   agent's context); never `exit 2` (it blocks the agent); **always `exit 0`** even on internal
   error (deferred `recover()` → `os.Exit(0)`).
-- **Status mapping:** `SessionStart`→active, `UserPromptSubmit`→working, `Stop`→idle,
-  `SessionEnd`→ended, `Notification`→waiting-for-input. Session **name** = first
+- **Status mapping:** `UserPromptSubmit`/`PostToolUse`/`ElicitationResult`→working,
+  `Stop`→idle, `Notification`→waiting-for-input. `SessionEnd` **deletes** the session
+  row (the `ended` hook arg is a remove action, not a status); `SessionStart` is **not
+  tracked** — a session first appears when it starts working. Session **name** = first
   `UserPromptSubmit.prompt`; session **path** = `cwd`.
 
 ## Docs

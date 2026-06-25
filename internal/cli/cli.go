@@ -15,7 +15,6 @@ import (
 
 	"ccs/internal/paths"
 	"ccs/internal/render"
-	"ccs/internal/session"
 	"ccs/internal/store"
 	"ccs/internal/tmux"
 )
@@ -207,11 +206,10 @@ func Pick() error {
 	return cmd.Run()
 }
 
-const waitingStale = 30 * time.Minute
-
-// StatusBar prints a tmux status fragment: a bell badge when sessions wait, else an
-// empty line. It NEVER returns an error — any failure (missing DB, a writer holding
-// the lock, a read error) prints an empty line so the status bar never breaks.
+// StatusBar prints a tmux status fragment: a waiting/idle badge when sessions are
+// in those states, else an empty line. It NEVER returns an error — any failure
+// (missing DB, a writer holding the lock, a read error) prints an empty line so
+// the status bar never breaks. Counts come straight from the DB; ccs does no aging.
 func StatusBar(w io.Writer) error {
 	dbPath, err := paths.DBPath()
 	if err != nil {
@@ -228,31 +226,11 @@ func StatusBar(w io.Writer) error {
 		return nil
 	}
 	defer st.Close()
-	sessions, err := st.List(context.Background())
+	waiting, idle, err := st.StatusCounts(context.Background())
 	if err != nil {
 		fmt.Fprintln(w)
 		return nil
 	}
-	statusBar(w, sessions, time.Now())
-	return nil
-}
-
-// statusBar is the testable core. It counts waiting sessions within the freshness
-// window (a killed agent with no SessionEnd would otherwise raise the alert forever)
-// and idle sessions with NO window (idle is a resting state the user prunes by hand).
-// Output: the waiting badge then the idle badge, joined; an empty line when neither.
-func statusBar(w io.Writer, sessions []session.Session, now time.Time) {
-	waiting, idle := 0, 0
-	cutoff := now.Add(-waitingStale)
-	for _, s := range sessions {
-		switch s.Status {
-		case session.Waiting:
-			if s.UpdatedAt.After(cutoff) {
-				waiting++
-			}
-		case session.Idle:
-			idle++ // no aging by design — stale idle rows are pruned manually
-		}
-	}
 	fmt.Fprintln(w, render.StatusBadges(render.WaitingBadge(waiting), render.IdleBadge(idle)))
+	return nil
 }

@@ -14,11 +14,9 @@ import (
 
 // Nerd Font status glyphs (verified against glyphnames.json v3.4.0).
 const (
-	glyphActive  = "\U000F040A" // nf-md-play
 	glyphWorking = "\U000F04E6" // nf-md-sync
 	glyphIdle    = "\U000F03E4" // nf-md-pause
 	glyphWaiting = "\U000F009E" // nf-md-bell_ring
-	glyphEnded   = "\U000F023C" // nf-md-flag_checkered
 )
 
 const (
@@ -71,16 +69,12 @@ func RelTime(now, t time.Time) string {
 
 func glyphFor(status session.Status) string {
 	switch status {
-	case session.Active:
-		return glyphActive
 	case session.Working:
 		return glyphWorking
 	case session.Idle:
 		return glyphIdle
 	case session.Waiting:
 		return glyphWaiting
-	case session.Ended:
-		return glyphEnded
 	default:
 		return glyphIdle
 	}
@@ -88,13 +82,13 @@ func glyphFor(status session.Status) string {
 
 func colorFor(status session.Status) string {
 	switch status {
-	case session.Active:
-		return ansiGreen
 	case session.Working:
 		return ansiYellow
 	case session.Waiting:
 		return ansiBoldYellow
-	default: // idle, ended, unknown
+	case session.Idle:
+		return ansiGreen
+	default: // unknown / legacy
 		return ansiDim
 	}
 }

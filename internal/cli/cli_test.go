@@ -104,61 +104,42 @@ func TestJumpEmptyTargetErrors(t *testing.T) {
 	}
 }
 
-func TestStatusBarCountsFreshWaiting(t *testing.T) {
-	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	sessions := []session.Session{
-		{SessionID: "a", Status: session.Waiting, UpdatedAt: now.Add(-1 * time.Minute)},
-		{SessionID: "b", Status: session.Waiting, UpdatedAt: now.Add(-2 * time.Hour)}, // stale -> excluded
-		{SessionID: "c", Status: session.Idle, UpdatedAt: now},                        // not waiting
-		{SessionID: "d", Status: session.Ended, UpdatedAt: now},                       // not waiting
-		{SessionID: "e", Status: session.Waiting, UpdatedAt: now.Add(-5 * time.Minute)},
+func TestStatusBarRendersCountsFromDB(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	path, err := paths.DBPath()
+	if err != nil {
+		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	statusBar(&buf, sessions, now)
-	if out := buf.String(); !strings.Contains(out, "2 waiting") {
-		t.Fatalf("statusBar = %q, want '2 waiting' (a + e; b is stale)", out)
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mk := func(id, status, pane string, updated time.Time) session.Session {
+		return session.Session{
+			SessionID: id, Agent: "claude-code", Status: session.Status(status),
+			TmuxPaneID: pane, InTmux: true, StartedAt: updated, UpdatedAt: updated,
+		}
+	}
+	st.Upsert(ctx, mk("w-fresh", "waiting", "%1", now.Add(-1*time.Minute)))
+	st.Upsert(ctx, mk("w-stale", "waiting", "%2", now.Add(-2*time.Hour))) // counted now: no aging
+	st.Upsert(ctx, mk("i1", "idle", "%3", now))
+	st.Close() // release the write lock before StatusBar opens read-only
 
-func TestStatusBarZeroIsEmptyLine(t *testing.T) {
-	now := time.Now()
 	var buf bytes.Buffer
-	statusBar(&buf, []session.Session{{SessionID: "x", Status: session.Working, UpdatedAt: now}}, now)
-	if strings.TrimSpace(buf.String()) != "" {
-		t.Fatalf("statusBar with nothing to show = %q, want empty", buf.String())
+	if err := StatusBar(&buf); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestStatusBarCountsIdleNoAging(t *testing.T) {
-	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	sessions := []session.Session{
-		{SessionID: "a", Status: session.Idle, UpdatedAt: now.Add(-1 * time.Minute)},
-		{SessionID: "b", Status: session.Idle, UpdatedAt: now.Add(-5 * time.Hour)}, // old, still counted
-		{SessionID: "c", Status: session.Working, UpdatedAt: now},                  // not idle
-	}
-	var buf bytes.Buffer
-	statusBar(&buf, sessions, now)
-	if out := buf.String(); !strings.Contains(out, "2 idle") {
-		t.Fatalf("statusBar = %q, want '2 idle' (idle never ages off)", out)
-	}
-}
-
-func TestStatusBarCombinedWaitingAndIdle(t *testing.T) {
-	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	sessions := []session.Session{
-		{SessionID: "w", Status: session.Waiting, UpdatedAt: now.Add(-1 * time.Minute)},
-		{SessionID: "i", Status: session.Idle, UpdatedAt: now.Add(-1 * time.Minute)},
-	}
-	var buf bytes.Buffer
-	statusBar(&buf, sessions, now)
 	out := buf.String()
-	wi := strings.Index(out, "1 waiting")
-	ii := strings.Index(out, "1 idle")
-	if wi < 0 || ii < 0 {
-		t.Fatalf("statusBar = %q, want both '1 waiting' and '1 idle'", out)
+	if !strings.Contains(out, "2 waiting") {
+		t.Fatalf("StatusBar = %q, want '2 waiting' (stale waiting still counted)", out)
 	}
-	if wi > ii {
-		t.Fatalf("statusBar = %q, want waiting before idle", out)
+	if !strings.Contains(out, "1 idle") {
+		t.Fatalf("StatusBar = %q, want '1 idle'", out)
+	}
+	if strings.Index(out, "waiting") > strings.Index(out, "idle") {
+		t.Fatalf("StatusBar = %q, want the waiting badge before the idle badge", out)
 	}
 }
 

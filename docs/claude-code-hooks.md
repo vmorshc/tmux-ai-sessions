@@ -75,7 +75,7 @@ Proposed config:
 | `PreToolUse` | `tool_name`, `tool_input` (object; for Bash → `tool_input.command`) | — |
 | `PostToolUse` | `tool_name`, `tool_input`, `tool_result` | — |
 | `Stop` | `stop_reason` (e.g. `end_turn`, `max_tokens`), `stop_hook_active` (bool) | `stop_hook_active=true` means a Stop hook is already looping — see §4 |
-| `SessionEnd` | `reason` (`clear` / `resume` / `logout` / `prompt_input_exit` / `bypass_permissions_disabled` / `other`) | Maps to "ended" |
+| `SessionEnd` | `reason` (`clear` / `resume` / `logout` / `prompt_input_exit` / `bypass_permissions_disabled` / `other`) | Triggers session removal |
 | `Notification` | `message` (text), `notification_type` (`permission_prompt` / `idle_prompt` / `auth_success` / `elicitation_dialog` / `elicitation_complete` / `elicitation_response`) | `notification_type` distinguishes "waiting for permission" vs "idle/waiting for prompt" |
 | `SubagentStop` | `agent_type`, `subagent_id` | Optional |
 | `PreCompact` | (matcher `manual`/`auto`; minimal fields) | Optional |
@@ -97,21 +97,21 @@ Proposed config:
     tmux display-message -p -t "$TMUX_PANE" \
       '#{session_name}\t#{window_index}\t#{pane_index}\t#{window_id}\t#{pane_id}'
     ```
-    Capturing both the **stable ids** (`#{session_id}`/`#{window_id}`/`#{pane_id}`) and the **human indices/names** lets `ccs` survive renames and re-numbering. `ccs` should record this at `SessionStart` (and refresh on later events, since panes can move).
+    Capturing both the **stable ids** (`#{session_id}`/`#{window_id}`/`#{pane_id}`) and the **human indices/names** lets `ccs` survive renames and re-numbering. `ccs` should record this on the first tracked event (and refresh on later events, since panes can move).
   - Claude Code also injects `CLAUDE_PROJECT_DIR` (project root) and `CLAUDE_PLUGIN_ROOT`/`CLAUDE_PLUGIN_DATA` (if `ccs` ships as a plugin) into the hook process env. These are useful but secondary to the tmux vars.
 
 ---
 
 ## 3. Recommended hook set + status mapping
 
-This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agnostic via **direct-throw**: each hook passes a **ccs status** directly (`ccs hook <status>`, one of `active`/`working`/`idle`/`waiting`/`ended`), and the Claude-Code-event→status mapping lives entirely in `settings.json` (see the example config in §4 and the canonical set in `readme.md`). The `` `ccs` status `` column below is the *intent* per event; the concrete arg thrown is the matching one of the five statuses (e.g. `running-tool`/`waiting-for-input` collapse to `working`/`waiting`). `ccs` applies one Claude-specific refinement: a `Notification` with `notification_type: idle_prompt` is demoted from `waiting` to `idle` (see §5).
+This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agnostic via **direct-throw**: each hook passes a **ccs status** directly (`ccs hook <status>`, one of `working`/`idle`/`waiting`, or `ended` to delete the session), and the Claude-Code-event→status mapping lives entirely in `settings.json` (see the example config in §4 and the canonical set in `readme.md`). The `` `ccs` status `` column below is the *intent* per event; the concrete arg thrown is the matching status (e.g. `running-tool`/`waiting-for-input` collapse to `working`/`waiting`). `ccs` applies one Claude-specific refinement: a `Notification` with `notification_type: idle_prompt` is demoted from `waiting` to `idle` (see §5).
 
 | Hook | Fires when | `ccs` status | Data captured |
 |---|---|---|---|
-| `SessionStart` | Session begins / resumes / after `/clear` / after compaction | `active` (started) | `session_id`, `cwd` (path), `source`, `model`; resolve tmux session/window/pane from `$TMUX_PANE` env |
+| `SessionStart` | Session begins / resumes / after `/clear` / after compaction | *(not tracked — `ccs` starts tracking on the first `working` event)* | — |
 | `UserPromptSubmit` | User submits a prompt, before Claude processes it | `working` (active) | `prompt` → set/refresh session NAME; bump `last_active` timestamp |
 | `Stop` | Claude finishes responding (turn done) | `idle` (turn finished, awaiting user) | `stop_reason`, `stop_hook_active`; bump `last_active` |
-| `SessionEnd` | Session terminates | `ended` | `reason` (`clear`/`logout`/`prompt_input_exit`/`other`/…); mark session ended/removable |
+| `SessionEnd` | Session terminates | **deletes the session row** (`ended` arg = remove action) | `reason` (`clear`/`logout`/`prompt_input_exit`/`other`/…) |
 | `Notification` | Claude needs attention | `waiting-for-input` | `notification_type`: `permission_prompt` → waiting-for-permission; `idle_prompt` → idle/awaiting-prompt; `message` for display |
 | `PreToolUse` *(optional)* | Before a tool call | `running-tool` | `tool_name` (+ `tool_input.command` for Bash) |
 | `PostToolUse` *(optional)* | After a tool call succeeds | back to `working` (**clears a `permission_prompt` wait** — the tool only runs once the user granted it; see §5) | `tool_name`, `tool_result` size/exit |
@@ -124,12 +124,12 @@ This is the full useful set for lifecycle/status tracking. `ccs` stays agent-agn
 
 Status precedence guidance (since events can race / run in parallel):
 
-- `ended` (from `SessionEnd`) is terminal and overrides everything.
+- `SessionEnd` deletes the session row (the `ended` arg is a remove action, not a stored status).
 - `waiting-for-input` (Notification `permission_prompt`) should win over `running-tool`/`working` while pending.
 - `Stop` → `idle` should only apply if no newer `UserPromptSubmit` arrived (compare timestamps), because `ccs` writes are async.
 - Recommend `ccs` store a monotonically increasing `seq`/timestamp per write and let the latest event win, rather than hard-coding precedence in the hook.
 
-Default set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `Notification` + `PostToolUse` + `ElicitationResult`.** `PostToolUse` and `ElicitationResult` are part of the default set: they flip `waiting`→`working` the instant a permission is granted or an elicitation is answered, instead of waiting for the next `Stop`. `PreToolUse` remains pure polish and is the only optional tool hook.
+Default set: **`UserPromptSubmit` + `Stop` + `SessionEnd` + `Notification` + `PostToolUse` + `ElicitationResult`.** `PostToolUse` and `ElicitationResult` are part of the default set: they flip `waiting`→`working` the instant a permission is granted or an elicitation is answered, instead of waiting for the next `Stop`. `PreToolUse` remains pure polish and is the only optional tool hook.
 
 ---
 
@@ -140,12 +140,12 @@ Default set: **`SessionStart` + `UserPromptSubmit` + `Stop` + `SessionEnd` + `No
 Have every hook throw its mapped **ccs status** as the subcommand argument; `ccs` reads the JSON from stdin and resolves tmux from its own env:
 
 ```sh
-ccs hook active      # mapped from SessionStart; JSON arrives on stdin; tmux from $TMUX_PANE
+ccs hook working     # mapped from UserPromptSubmit; JSON arrives on stdin; tmux from $TMUX_PANE
 ```
 
 `ccs hook <status>` flow:
 
-1. Validate the status arg (`active`/`working`/`idle`/`waiting`/`ended`); an unknown value is a silent no-op.
+1. Validate the status arg (`working`/`idle`/`waiting`, or `ended` to delete); an unknown value is a silent no-op.
 2. Read all of stdin (the JSON). Parse `session_id`, `cwd`, plus the fields used for the name (`prompt`/`session_title`) and the idle_prompt refinement (`notification_type`).
 3. Read tmux location from env (`$TMUX_PANE`, `$TMUX`) and resolve via `tmux display-message -p -t "$TMUX_PANE" …` if available.
 4. Upsert the session record + status into the `ccs` store.
@@ -225,14 +225,6 @@ Place in `~/.claude/settings.json` (global, all projects) or `.claude/settings.j
 ```json
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "",
-        "hooks": [
-          { "type": "command", "command": "ccs", "args": ["hook", "active"] }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
       {
         "hooks": [
@@ -284,11 +276,11 @@ Notes on the config:
 - The proposed `PreToolUse` matcher `"Bash"` is correct, but I made the optional tool hooks match `""` (all tools) since "running a tool" status shouldn't be Bash-only.
 - `type` must be `"command"`. Adding `"args": []` switches to **exec form** (no shell, no profile sourcing) and avoids the documented "JSON validation failed" pitfall where a non-interactive shell profile prints to stdout. Since `ccs` itself reads stdin and is invoked as a bare command, exec form is a safe hardening:
   ```json
-  { "type": "command", "command": "ccs", "args": ["hook", "active"] }
+  { "type": "command", "command": "ccs", "args": ["hook", "working"] }
   ```
 - Test any hook manually before shipping:
   ```sh
-  echo '{"session_id":"t1","cwd":"'$PWD'","source":"startup"}' | ccs hook active
+  echo '{"session_id":"t1","cwd":"'$PWD'","prompt":"hello"}' | ccs hook working
   echo $?   # must be 0
   ```
 - Default command-hook timeout is 600s, but `UserPromptSubmit` lowers it to 30s. `ccs` hooks should finish in milliseconds, so this is a non-issue as long as the store write is local/fast.
